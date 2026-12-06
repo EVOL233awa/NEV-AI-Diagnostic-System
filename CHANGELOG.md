@@ -5,7 +5,9 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.2.0] - 2026-12-07
+
+本版新增案例审批流并修复一批缺陷。
 
 ### Added
 
@@ -177,6 +179,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **预约入口**：「预约检修引导」占位入口。
 - **本地存储**：API Key 与会话记录保存在浏览器 localStorage。
 
+[2.2.0]: https://github.com/EVOL233awa/NEV-AI-Diagnostic-System/compare/v2.1.0...v2.2.0
 [2.1.0]: https://github.com/EVOL233awa/NEV-AI-Diagnostic-System/compare/v2.0.2...v2.1.0
 [2.0.2]: https://github.com/EVOL233awa/NEV-AI-Diagnostic-System/compare/v2.0.1...v2.0.2
 [2.0.1]: https://github.com/EVOL233awa/NEV-AI-Diagnostic-System/compare/v2.0.0...v2.0.1

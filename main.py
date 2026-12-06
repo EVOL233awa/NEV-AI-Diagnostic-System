@@ -23,7 +23,7 @@ def _reapply_superadmin(override: str | None = None) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="新能源汽车 AI 智能诊断系统 2.1")
+    parser = argparse.ArgumentParser(description="新能源汽车 AI 智能诊断系统 2.2")
     parser.add_argument("--host", default=settings.host, help="监听地址（店内局域网直连用 0.0.0.0）")
     parser.add_argument("--port", type=int, default=settings.port)
     parser.add_argument("--reload", action="store_true", help="开发模式热重载")
