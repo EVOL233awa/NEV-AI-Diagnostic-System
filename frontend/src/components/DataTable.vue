@@ -10,9 +10,18 @@ const props = withDefaults(defineProps<{
   rowKey?: string
   mobileTitleKey?: string
   actionWidth?: number
-}>(), { loading: false, emptyText: '暂无数据', rowKey: 'id', mobileTitleKey: '', actionWidth: 150 })
+  activeRowKey?: string | number | null
+}>(), { loading: false, emptyText: '暂无数据', rowKey: 'id', mobileTitleKey: '', actionWidth: 150, activeRowKey: null })
 
 const emit = defineEmits<{ 'row-click': [row: Record<string, unknown>] }>()
+
+function isActive(row: Record<string, unknown>): boolean {
+  return props.activeRowKey !== null && props.activeRowKey !== undefined && row[props.rowKey] === props.activeRowKey
+}
+
+function rowClassName({ row }: { row: Record<string, unknown> }): string {
+  return isActive(row) ? 'is-active' : ''
+}
 
 function display(value: unknown): string {
   if (value === null || value === undefined || value === '') return '—'
@@ -36,6 +45,7 @@ function mobileTitle(row: Record<string, unknown>): string {
       <el-table
         :data="rows"
         :row-key="rowKey"
+        :row-class-name="rowClassName"
         :empty-text="emptyText"
         @row-click="emit('row-click', $event)"
       >
@@ -64,7 +74,7 @@ function mobileTitle(row: Record<string, unknown>): string {
 
     <div class="mobile">
       <EmptyState v-if="!rows.length && !loading" :title="emptyText" compact />
-      <article v-for="(row, index) in rows" :key="keyOf(row, index)" class="card">
+      <article v-for="(row, index) in rows" :key="keyOf(row, index)" class="card" :class="{ 'is-active': isActive(row) }">
         <header v-if="mobileTitle(row)" class="card-head">{{ mobileTitle(row) }}</header>
         <dl class="fields">
           <div v-for="col in columns" v-show="!col.hideOnMobile" :key="col.key" class="field">

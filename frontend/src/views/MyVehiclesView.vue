@@ -20,6 +20,7 @@ import StatusChip from '../components/StatusChip.vue'
 
 const vehicles = ref<VehicleInfo[]>([])
 const loading = ref(false)
+const saving = ref(false)
 const manageVisible = ref(false)
 /** 历史诊断折叠状态：默认全部收起，点击展开 */
 const expanded = reactive<Record<number, boolean>>({})
@@ -101,10 +102,12 @@ async function saveMileage(): Promise<void> {
 }
 
 async function submit(): Promise<void> {
+  if (saving.value) return
   if (!(form.brand || form.model_name || form.vin || form.plate_no)) {
     ElMessage.warning('至少填写品牌/车型/VIN/车牌其一')
     return
   }
+  saving.value = true
   try {
     await addVehicle({ ...form })
     ElMessage.success('车辆已添加')
@@ -112,6 +115,8 @@ async function submit(): Promise<void> {
     await refresh()
   } catch (e) {
     ElMessage.error(extractError(e))
+  } finally {
+    saving.value = false
   }
 }
 
@@ -285,7 +290,7 @@ onMounted(refresh)
       </el-form>
       <template #footer>
         <el-button @click="manageVisible = false">关闭</el-button>
-        <el-button type="primary" @click="submit">添加车辆</el-button>
+        <el-button type="primary" :loading="saving" @click="submit">添加车辆</el-button>
       </template>
     </el-dialog>
 

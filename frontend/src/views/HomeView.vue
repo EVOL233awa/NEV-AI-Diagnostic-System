@@ -21,6 +21,7 @@ import {
   fmtIso,
   listAppointments,
   listMyVehicles,
+  localIso,
   oneLine,
   type AdminStats,
   type AppointmentInfo,
@@ -70,15 +71,16 @@ const appointmentCounts = computed(() => {
   return counts
 })
 
+// 预约时间是本地时间串：必须用本地日期/时间比较，toISOString() 会把东八区凌晨算成前一天
 const todayAppointments = computed(() => {
-  const today = new Date().toISOString().slice(0, 10)
+  const today = localIso(new Date()).slice(0, 10)
   return appointments.value.filter((item) => (item.appointment_time ?? '').slice(0, 10) === today)
 })
 
 const nextAppointment = computed(() => {
-  const now = new Date().toISOString()
+  const now = localIso(new Date()).slice(0, 16)
   return appointments.value
-    .filter((item) => item.status === 'accepted' && (item.appointment_time ?? '') >= now.slice(0, 16))
+    .filter((item) => item.status === 'accepted' && (item.appointment_time ?? '') >= now)
     .sort((a, b) => (a.appointment_time ?? '').localeCompare(b.appointment_time ?? ''))[0] ?? null
 })
 

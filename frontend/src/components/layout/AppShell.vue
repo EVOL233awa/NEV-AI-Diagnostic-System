@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
-import { NAV_BY_ROLE, titleForPath } from '../../config/navigation'
+import { NAV_BY_ROLE, isV2Route, titleForPath } from '../../config/navigation'
 import { auth } from '../../stores/auth'
 import MobileTabBar from './MobileTabBar.vue'
 import SideNav from './SideNav.vue'
@@ -12,14 +12,15 @@ const drawerOpen = defineModel<boolean>('drawerOpen', { default: false })
 
 const items = computed(() => (auth.user ? NAV_BY_ROLE[auth.user.role] : []))
 const isChat = computed(() => route.path === '/chat')
+const isV2 = computed(() => isV2Route(route.path))
 </script>
 
 <template>
   <a class="skip-link" href="#main-content">跳到主要内容</a>
-  <div class="shell">
+  <div class="shell" :class="{ 'ui-v2': isV2 }">
     <SideNav class="shell__nav" :items="items" />
     <div class="shell__body">
-      <TopBar :title="titleForPath(route.path)" :nav-open="drawerOpen" @open-nav="drawerOpen = true" />
+      <TopBar :title="titleForPath(route.path)" :show-title="!isV2" :nav-open="drawerOpen" @open-nav="drawerOpen = true" />
       <main id="main-content" class="shell__content" :class="{ 'is-chat': isChat }" tabindex="-1">
         <slot />
       </main>

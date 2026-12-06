@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 import {
@@ -43,23 +43,34 @@ const drawerVisible = ref(false)
 const detailLoading = ref(false)
 const detail = ref<DiagDetail | null>(null)
 const detailTab = ref<'chat' | 'evidence' | 'map'>('chat')
+const activeId = ref<number | null>(null)
+
+// 宽屏常驻右侧质控概览，窄屏仍走抽屉
+const wideQuery = window.matchMedia('(min-width: 1241px)')
+const isWide = ref(wideQuery.matches)
+function onWideChange(event: MediaQueryListEvent): void {
+  isWide.value = event.matches
+}
+wideQuery.addEventListener('change', onWideChange)
 
 const columns: TableColumn[] = [
-  { key: 'updated', label: '更新', width: 130 },
-  { key: 'title', label: '会话', minWidth: 200, primary: true },
-  { key: 'vehicle', label: '车辆', minWidth: 160 },
-  { key: 'stage', label: '阶段', width: 120 },
-  { key: 'severity', label: '严重度', width: 112 },
-  { key: 'counts', label: '消息 / 证据', width: 108 },
+  { key: 'updated', label: '更新', width: 104 },
+  { key: 'title', label: '会话', minWidth: 170, primary: true },
+  { key: 'vehicle', label: '车辆', minWidth: 140 },
+  { key: 'stage', label: '阶段', width: 132 },
+  { key: 'severity', label: '严重度', width: 116 },
+  { key: 'counts', label: '消息 / 证据', width: 84, align: 'right' },
 ]
 
 const tableRows = computed<Record<string, unknown>[]>(() =>
   rows.value.map((row) => ({
     id: row.id,
-    updated: fmtIso(row.updated_at),
+    updated: fmtIso(row.updated_at).slice(5),
     title: row.title,
     owner: row.owner.username,
     vehicle: vehicleLabel(row),
+    vehicle_name: vehicleName(row),
+    vehicle_plate: row.vehicle?.plate_no ?? '',
     stage: row.stage,
     stage_inferred: row.stage_inferred,
     severity: row.severity,
@@ -77,8 +88,28 @@ const stageTrail = computed(() => {
   return [{ stage: info.stage, at: '' }]
 })
 
+const detailVehicleName = computed(() => {
+  const vehicle = detail.value?.vehicle
+  if (!vehicle) return ''
+  return [vehicle.brand, vehicle.model_name, vehicle.model_year].filter(Boolean).join(' ') || `车辆 #${vehicle.id}`
+})
+
+const detailMileage = computed(() => {
+  const mileage = detail.value?.vehicle?.mileage
+  return mileage != null ? `${mileage.toLocaleString()} km` : '未记录'
+})
+
+function stageStep(stage: string): number {
+  return { intake: 1, hypothesis: 2, verification: 3, conclusion: 4 }[stage] ?? 1
+}
+
 function asDiag(value: Record<string, unknown> | null): DiagPayload {
   return (value ?? {}) as DiagPayload
+}
+
+function vehicleName(row: DiagSessionRow): string {
+  if (!row.vehicle) return '未关联车辆'
+  return [row.vehicle.brand, row.vehicle.model_name].filter(Boolean).join(' ') || `车辆 #${row.vehicle.id}`
 }
 
 function vehicleLabel(row: DiagSessionRow): string {
@@ -140,20 +171,40 @@ function onPage(value: number): void {
   void load()
 }
 
-async function openDetail(row: Record<string, unknown>): Promise<void> {
+let selectSeq = 0
+
+async function selectRow(row: Record<string, unknown>): Promise<void> {
   const source = row.raw as DiagSessionRow | undefined
   if (!source) return
-  drawerVisible.value = true
+  const seq = ++selectSeq
+  activeId.value = source.id
   detailLoading.value = true
   detailTab.value = 'chat'
   detail.value = null
   try {
-    detail.value = await fetchDiagDetail(source.id)
+    const data = await fetchDiagDetail(source.id)
+    // 快速切换会话时，晚到的旧响应不能覆盖当前选中项
+    if (seq !== selectSeq) return
+    detail.value = data
   } catch (e) {
+    if (seq !== selectSeq) return
     ElMessage.error(extractError(e))
   } finally {
-    detailLoading.value = false
+    if (seq === selectSeq) detailLoading.value = false
   }
+}
+
+function onRowClick(row: Record<string, unknown>): void {
+  if (isWide.value) {
+    void selectRow(row)
+    return
+  }
+  void openDetail(row)
+}
+
+async function openDetail(row: Record<string, unknown>): Promise<void> {
+  drawerVisible.value = true
+  await selectRow(row)
 }
 
 function extractError(e: unknown): string {
@@ -164,6 +215,10 @@ function extractError(e: unknown): string {
 onMounted(() => {
   void load()
   void loadOverview()
+})
+
+onBeforeUnmount(() => {
+  wideQuery.removeEventListener('change', onWideChange)
 })
 </script>
 
@@ -202,40 +257,121 @@ onMounted(() => {
       <el-button @click="reset">重置</el-button>
     </section>
 
-    <DataTable
-      :rows="tableRows"
-      :columns="columns"
-      :loading="loading"
-      empty-text="没有符合条件的诊断会话"
-      mobile-title-key="title"
-      @row-click="openDetail"
-    >
-      <template #cell-updated="{ row }">
-        <span class="hmi-mono small">{{ row.updated }}</span>
-      </template>
-      <template #cell-title="{ row }">
-        <div class="session-cell">
-          <strong>{{ row.title }}</strong>
-          <span class="hmi-sub">{{ row.owner || '—' }}</span>
-        </div>
-      </template>
-      <template #cell-stage="{ row }">
-        <div class="stage-cell">
-          <StatusChip :label="DIAG_STAGE_LABEL[String(row.stage)] ?? String(row.stage)" :tone="stageTone(String(row.stage))" />
-          <span v-if="row.stage_inferred" class="inferred">推断</span>
-        </div>
-      </template>
-      <template #cell-severity="{ row }">
-        <SeverityBadge v-if="row.severity" :severity="String(row.severity)" />
-        <span v-else class="muted">—</span>
-      </template>
-      <template #cell-counts="{ row }">
-        <span class="hmi-mono">{{ row.counts }}</span>
-      </template>
-      <template #actions="{ row }">
-        <el-button size="small" text type="primary" @click.stop="openDetail(row)">质控</el-button>
-      </template>
-    </DataTable>
+    <div class="v2-split">
+      <DataTable
+        :rows="tableRows"
+        :columns="columns"
+        :loading="loading"
+        :active-row-key="activeId"
+        :action-width="64"
+        empty-text="没有符合条件的诊断会话"
+        mobile-title-key="title"
+        @row-click="onRowClick"
+      >
+        <template #cell-updated="{ row }">
+          <span class="hmi-mono small">{{ row.updated }}</span>
+        </template>
+        <template #cell-title="{ row }">
+          <div class="session-cell">
+            <strong>{{ row.title }}</strong>
+            <span class="hmi-sub">{{ row.owner || '—' }}</span>
+          </div>
+        </template>
+        <template #cell-vehicle="{ row }">
+          <div class="session-cell">
+            <strong>{{ row.vehicle_name }}</strong>
+            <span v-if="row.vehicle_plate" class="hmi-sub hmi-mono">{{ row.vehicle_plate }}</span>
+          </div>
+        </template>
+        <template #cell-stage="{ row }">
+          <div class="stage-cell">
+            <span class="v2-stage" :data-step="stageStep(String(row.stage))">
+              <i></i><i></i><i></i><i></i>
+              <em>{{ DIAG_STAGE_LABEL[String(row.stage)] ?? String(row.stage) }}</em>
+            </span>
+            <span v-if="row.stage_inferred" class="inferred">推断</span>
+          </div>
+        </template>
+        <template #cell-severity="{ row }">
+          <SeverityBadge v-if="row.severity" :severity="String(row.severity)" />
+          <span v-else class="muted">—</span>
+        </template>
+        <template #cell-counts="{ row }">
+          <span class="hmi-mono">{{ row.counts }}</span>
+        </template>
+        <template #actions="{ row }">
+          <el-button size="small" text type="primary" @click.stop="openDetail(row)">质控</el-button>
+        </template>
+      </DataTable>
+
+      <aside v-loading="detailLoading" class="v2-detail" :aria-busy="detailLoading">
+        <template v-if="detail">
+          <header class="v2-detail__head">
+            <div>
+              <b>{{ detail.session.title }}</b>
+              <small class="hmi-mono">会话 #{{ detail.session.id }} · {{ detail.owner.username || '—' }}</small>
+            </div>
+            <StatusChip
+              :label="detail.session.status === 'active' ? '进行中' : '已结束'"
+              :tone="detail.session.status === 'active' ? 'accent' : 'neutral'"
+              dot
+            />
+          </header>
+
+          <div class="v2-detail__body">
+            <p v-if="!detail.raw_included" class="v2-note">
+              车主未授权查看原文：对话与检索词已脱敏，阶段、证据与关联仍可质控。
+            </p>
+
+            <section v-if="detail.vehicle" class="v2-block">
+              <h3>车辆</h3>
+              <dl class="v2-kv">
+                <div class="span">
+                  <dt>车型</dt>
+                  <dd>{{ detailVehicleName }}</dd>
+                </div>
+                <div>
+                  <dt>车牌</dt>
+                  <dd class="hmi-mono">{{ detail.vehicle.plate_no || '无车牌' }}</dd>
+                </div>
+                <div>
+                  <dt>里程</dt>
+                  <dd class="hmi-mono">{{ detailMileage }}</dd>
+                </div>
+              </dl>
+            </section>
+
+            <section class="v2-block">
+              <h3>阶段时间线</h3>
+              <ol class="v2-timeline">
+                <li v-for="(item, index) in stageTrail" :key="`${item.stage}-${index}`" :class="{ current: index === stageTrail.length - 1 }">
+                  <b>{{ DIAG_STAGE_LABEL[item.stage] ?? item.stage }}</b>
+                  <time class="hmi-mono">{{ item.at ? fmtIso(item.at) : '—' }}</time>
+                </li>
+              </ol>
+              <p v-if="detail.session.stage_inferred" class="v2-hint">阶段由消息形状推断</p>
+            </section>
+
+            <section class="v2-block">
+              <h3>证据链（{{ detail.traces.length }}）</h3>
+              <EmptyState v-if="detail.traces.length === 0" title="本轮没有检索证据" compact />
+              <ul v-else class="v2-evidence">
+                <li v-for="trace in detail.traces" :key="trace.id">
+                  <span class="src">{{ trace.kind === 'kb' ? '知识库' : '网页' }}</span>
+                  <b :title="traceTitle(trace)">{{ traceTitle(trace) }}</b>
+                  <span class="conf hmi-mono">{{ trace.score.toFixed(2) }}</span>
+                </li>
+              </ul>
+            </section>
+          </div>
+
+          <footer class="v2-detail__foot">
+            <el-button size="small" @click="drawerVisible = true">查看完整详情</el-button>
+          </footer>
+        </template>
+        <EmptyState v-else-if="!detailLoading" title="选择左侧会话查看质控概览" compact />
+      </aside>
+    </div>
 
     <el-pagination
       v-if="total > PAGE_SIZE"
@@ -393,13 +529,14 @@ onMounted(() => {
 .stage-cell {
   display: flex;
   align-items: center;
-  gap: 0.25rem;
-  flex-wrap: wrap;
+  gap: 6px;
+  flex-wrap: nowrap;
 }
 
 .inferred {
   color: var(--hmi-text-3);
   font-size: 0.62rem;
+  white-space: nowrap;
 }
 
 .muted {
@@ -580,6 +717,248 @@ onMounted(() => {
 @media (min-width: 641px) and (max-width: 900px) {
   .diag-kpis {
     grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+/* ---------- 2.2 样板：表格 + 常驻质控概览 ---------- */
+.v2-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: var(--hmi-gap-4);
+  align-items: stretch;
+}
+
+.v2-stage {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.v2-stage i {
+  inline-size: 10px;
+  block-size: 4px;
+  border-radius: 1px;
+  background: var(--hmi-line-strong);
+}
+
+.v2-stage em {
+  font-style: normal;
+  font-size: var(--hmi-fs-3);
+  color: var(--hmi-text-2);
+  white-space: nowrap;
+}
+
+.v2-stage[data-step='1'] i:nth-child(-n + 1),
+.v2-stage[data-step='2'] i:nth-child(-n + 2),
+.v2-stage[data-step='3'] i:nth-child(-n + 3),
+.v2-stage[data-step='4'] i:nth-child(-n + 4) {
+  background: var(--v2-stage-on);
+}
+
+.v2-detail {
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+  min-block-size: 320px;
+  border: 1px solid var(--hmi-line);
+  border-radius: var(--hmi-radius);
+  background: var(--hmi-surface);
+}
+
+.v2-detail__head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border-block-end: 1px solid var(--hmi-line);
+}
+
+.v2-detail__head b {
+  display: block;
+  font-size: var(--hmi-fs-4);
+  font-weight: 600;
+}
+
+.v2-detail__head small {
+  margin-block-start: 2px;
+  font-size: var(--hmi-fs-1);
+  color: var(--hmi-text-3);
+}
+
+.v2-detail__head :deep(.chip) {
+  margin-inline-start: auto;
+}
+
+.v2-detail__body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 14px;
+}
+
+.v2-detail__foot {
+  display: flex;
+  justify-content: flex-end;
+  margin-block-start: auto;
+  padding: 10px 14px;
+  border-block-start: 1px solid var(--hmi-line);
+}
+
+.v2-note {
+  padding: 8px 10px;
+  border: 1px solid var(--hmi-line);
+  border-radius: var(--hmi-radius-sm);
+  background: var(--hmi-surface-2);
+  font-size: var(--hmi-fs-2);
+  color: var(--hmi-text-2);
+}
+
+.v2-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.v2-block h3 {
+  font-size: var(--hmi-fs-1);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--hmi-text-3);
+}
+
+.v2-hint {
+  font-size: var(--hmi-fs-1);
+  color: var(--hmi-text-3);
+}
+
+.v2-kv {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0;
+}
+
+.v2-kv .span {
+  grid-column: 1 / -1;
+}
+
+.v2-kv dt {
+  font-size: var(--hmi-fs-1);
+  color: var(--hmi-text-3);
+}
+
+.v2-kv dd {
+  margin: 1px 0 0;
+  font-size: var(--hmi-fs-3);
+  color: var(--hmi-text);
+}
+
+.v2-timeline {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.v2-timeline li {
+  position: relative;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 0 0 12px 18px;
+}
+
+.v2-timeline li:last-child {
+  padding-block-end: 0;
+}
+
+.v2-timeline li::before {
+  content: '';
+  position: absolute;
+  inset-block-start: 6px;
+  inset-inline-start: 3px;
+  inline-size: 1px;
+  block-size: calc(100% - 6px);
+  background: var(--hmi-line-strong);
+}
+
+.v2-timeline li:last-child::before {
+  display: none;
+}
+
+.v2-timeline li::after {
+  content: '';
+  position: absolute;
+  inset-block-start: 5px;
+  inset-inline-start: 0;
+  inline-size: 7px;
+  block-size: 7px;
+  border-radius: 50%;
+  background: var(--v2-stage-on);
+}
+
+.v2-timeline li.current::after {
+  box-shadow: 0 0 0 3px var(--hmi-accent-soft);
+}
+
+.v2-timeline b {
+  font-size: var(--hmi-fs-3);
+  font-weight: 600;
+}
+
+.v2-timeline time {
+  font-size: var(--hmi-fs-1);
+  color: var(--hmi-text-3);
+}
+
+.v2-evidence {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.v2-evidence li {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 0;
+  border-block-start: 1px solid var(--hmi-line-soft);
+}
+
+.v2-evidence li:first-child {
+  border-block-start: 0;
+  padding-block-start: 0;
+}
+
+.v2-evidence .src {
+  font-size: var(--hmi-fs-1);
+  color: var(--hmi-text-3);
+}
+
+.v2-evidence b {
+  font-size: var(--hmi-fs-3);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.v2-evidence .conf {
+  font-size: var(--hmi-fs-1);
+  color: var(--hmi-text-2);
+}
+
+@media (max-width: 1240px) {
+  .v2-split {
+    grid-template-columns: 1fr;
+  }
+
+  .v2-detail {
+    display: none;
   }
 }
 

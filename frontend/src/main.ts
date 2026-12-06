@@ -10,6 +10,7 @@ import './styles/base.css'
 import './styles/element.css'
 import './styles/theme.css'
 import './styles/print.css'
+import './styles/v2.css'
 import { initTheme } from './composables/useTheme'
 
 initTheme()

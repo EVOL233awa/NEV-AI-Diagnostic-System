@@ -5,6 +5,25 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- **诊断质控页**：改用独立的界面令牌，作为全站界面改版的样板页。
+
+### Fixed
+
+- 浅色主题下诊断台的会话侧栏、对话顶栏与输入区不再显示为深色块。
+- 首页的今日预约与下一条预约改按本地时区判断，不再把凌晨的预约算到前一天。
+- 预约工单按关键词筛选后自动回到第一页，不再出现空表。
+- 快速切换会话、知识库文档或工单时，晚到的旧响应不再覆盖当前内容。
+- 诊断报告与预约详情在没有诊断结论时不再显示为「绿色 · 正常范围」。
+- 成员管理中取消确认框不再提示操作失败，接口失败时给出原因。
+- 审计日志的动作筛选项与系统实际记录的动作对齐。
+- 预约与车辆表单在提交过程中禁用按钮，不再重复提交。
+- 诊断台在 901–1023px 宽度下输入区不再被底部导航遮挡。
+- 诊断结论卡上的「预约进店检修」按钮只对车主显示。
+
 ## [2.1.0] - 2026-11-17
 
 本版完成三模型收敛与全站界面重做。

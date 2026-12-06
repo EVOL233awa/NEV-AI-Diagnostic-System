@@ -121,8 +121,9 @@ async function toggleDisabled(row: Record<string, unknown>): Promise<void> {
     await updateAdminUser(user.id, { disabled: !user.disabled })
     ElMessage.success(`已${action}`)
     await refresh()
-  } catch {
-    return
+  } catch (e) {
+    if (isCancel(e)) return
+    ElMessage.error(extractError(e))
   }
 }
 
@@ -133,8 +134,9 @@ async function resetPwd(row: Record<string, unknown>): Promise<void> {
     await ElMessageBox.confirm(`把 ${user.username} 的密码重置为账号名？`, '重置密码')
     await resetAdminUserPassword(user.id)
     ElMessage.success('密码已重置为账号名')
-  } catch {
-    return
+  } catch (e) {
+    if (isCancel(e)) return
+    ElMessage.error(extractError(e))
   }
 }
 
@@ -146,7 +148,8 @@ async function changeRole(row: Record<string, unknown>, role: string): Promise<v
     await updateAdminUser(user.id, { role })
     ElMessage.success('角色已更新')
     await refresh()
-  } catch {
+  } catch (e) {
+    if (!isCancel(e)) ElMessage.error(extractError(e))
     await refresh()
   }
 }
@@ -215,6 +218,11 @@ async function saveEdit(): Promise<void> {
 function extractError(e: unknown): string {
   const resp = (e as { response?: { data?: { detail?: string } } }).response
   return resp?.data?.detail ?? '操作失败'
+}
+
+/** ElMessageBox 取消/关闭时以字符串拒绝，不能当接口失败提示。 */
+function isCancel(e: unknown): boolean {
+  return e === 'cancel' || e === 'close'
 }
 
 onMounted(refresh)

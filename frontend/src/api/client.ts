@@ -209,14 +209,37 @@ export function fmtIso(iso: string | null | undefined): string {
 
 export type AppointmentStatus = 'pending' | 'accepted' | 'completed' | 'cancelled'
 
+/** 预约摘要卡。字段全部可选：会话没有结构化诊断结论时，后端只回 note + generated_at。 */
 export interface SummaryCard {
+  severity?: string
+  summary?: string
+  hypotheses?: string[]
+  steps?: string[]
+  pending_checks?: string[]
+  generated_at?: string
+  note?: string
+}
+
+/** 渲染前统一补齐的摘要卡：数组字段保证存在，模板不必到处兜底。 */
+export interface NormalizedSummaryCard {
   severity: string
   summary: string
   hypotheses: string[]
   steps: string[]
   pending_checks: string[]
-  generated_at: string
-  note?: string
+  note: string
+}
+
+export function normalizeSummaryCard(raw: SummaryCard | null | undefined): NormalizedSummaryCard | null {
+  if (!raw) return null
+  return {
+    severity: raw.severity ?? '',
+    summary: raw.summary ?? '',
+    hypotheses: raw.hypotheses ?? [],
+    steps: raw.steps ?? [],
+    pending_checks: raw.pending_checks ?? [],
+    note: raw.note ?? '',
+  }
 }
 
 export interface AppointmentInfo {

@@ -5,7 +5,7 @@ import {
   DataAnalysis,
   Document,
   Files,
-  HomeFilled,
+  House,
   List,
   Search,
   Setting,
@@ -28,14 +28,14 @@ export interface NavItem {
 
 export const NAV_BY_ROLE: Record<Role, NavItem[]> = {
   owner: [
-    { label: '首页', to: '/', icon: HomeFilled, mobile: true },
+    { label: '首页', to: '/', icon: House, mobile: true },
     { label: 'AI 诊断', to: '/chat', icon: ChatDotRound, mobile: true },
     { label: '我的车辆', to: '/my-vehicles', icon: Van, mobile: true },
     { label: '我的预约', to: '/appointments', icon: Calendar, mobile: true },
     { label: '设置', to: '/settings', icon: Setting },
   ],
   staff: [
-    { label: '首页', to: '/', icon: HomeFilled, mobile: true },
+    { label: '首页', to: '/', icon: House, mobile: true },
     { label: '诊断台', to: '/chat', icon: ChatDotRound, mobile: true },
     { label: '预约工单', to: '/staff/appointments', icon: Tickets, mobile: true },
     { label: '车辆档案', to: '/staff/vehicles', icon: Van, mobile: true },
@@ -44,7 +44,7 @@ export const NAV_BY_ROLE: Record<Role, NavItem[]> = {
     { label: '设置', to: '/settings', icon: Setting },
   ],
   admin: [
-    { label: '首页', to: '/', icon: HomeFilled, mobile: true },
+    { label: '首页', to: '/', icon: House, mobile: true },
     { label: '诊断质控', to: '/admin/diagnosis', icon: DataAnalysis, mobile: true },
     { label: '统计看板', to: '/admin/stats', icon: TrendCharts, mobile: true },
     { label: '知识库', to: '/admin/kb', icon: Files, mobile: true },
@@ -54,7 +54,7 @@ export const NAV_BY_ROLE: Record<Role, NavItem[]> = {
     { label: '设置', to: '/settings', icon: Setting },
   ],
   superadmin: [
-    { label: '首页', to: '/', icon: HomeFilled, mobile: true },
+    { label: '首页', to: '/', icon: House, mobile: true },
     { label: '系统配置', to: '/superadmin', icon: Setting, mobile: true },
     { label: '诊断台', to: '/chat', icon: ChatDotRound, mobile: true },
   ],
@@ -89,4 +89,11 @@ const PATH_TITLES: Record<string, string> = {
 export function titleForPath(path: string): string {
   if (path.startsWith('/report/appointment/')) return '诊断报告'
   return PATH_TITLES[path] ?? '新能源汽车 AI 诊断'
+}
+
+/** 2.2 样板路由：只有这些路由套用 v2 令牌，验证通过后再全站提升。 */
+const V2_ROUTES = new Set(['/admin/diagnosis'])
+
+export function isV2Route(path: string): boolean {
+  return V2_ROUTES.has(path)
 }

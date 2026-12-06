@@ -17,6 +17,7 @@ import type { ChipTone } from '../components/ui-types'
 
 const appointments = ref<AppointmentInfo[]>([])
 const loading = ref(false)
+const submitting = ref(false)
 const dialogVisible = ref(false)
 const detailOpen = ref(false)
 const selected = ref<AppointmentInfo | null>(null)
@@ -44,10 +45,12 @@ async function refresh(): Promise<void> {
 }
 
 async function submit(): Promise<void> {
+  if (submitting.value) return
   if (!form.value.time) {
     ElMessage.warning('请选择期望到店时间')
     return
   }
+  submitting.value = true
   try {
     await createAppointment({ appointment_time: localIso(form.value.time), note: form.value.note })
     ElMessage.success('预约已提交，等待门店接单')
@@ -56,6 +59,8 @@ async function submit(): Promise<void> {
     await refresh()
   } catch (e) {
     ElMessage.error(extractError(e))
+  } finally {
+    submitting.value = false
   }
 }
 
@@ -111,8 +116,8 @@ onMounted(refresh)
             </div>
             <p class="vehicle">{{ item.vehicle || '未关联车辆' }}</p>
             <div v-if="item.summary_card" class="summary">
-              <SeverityBadge :severity="item.summary_card.severity" />
-              <span>{{ item.summary_card.summary }}</span>
+              <SeverityBadge :severity="item.summary_card.severity ?? ''" />
+              <span>{{ item.summary_card.summary || '（无诊断结论）' }}</span>
             </div>
             <p v-if="item.repair_result" class="result">维修结果：{{ item.repair_result }}</p>
             <p v-if="item.shop_note" class="note">门店备注：{{ item.shop_note }}</p>
@@ -140,7 +145,7 @@ onMounted(refresh)
       </el-form>
       <template #footer>
         <el-button @click="dialogVisible = false">取消</el-button>
-        <el-button type="primary" @click="submit">提交预约</el-button>
+        <el-button type="primary" :loading="submitting" @click="submit">提交预约</el-button>
       </template>
     </el-dialog>
 
@@ -159,8 +164,8 @@ onMounted(refresh)
         <section v-if="selected.summary_card" class="detail-block">
           <h3>诊断摘要</h3>
           <div class="summary">
-            <SeverityBadge :severity="selected.summary_card.severity" />
-            <span>{{ selected.summary_card.summary }}</span>
+            <SeverityBadge :severity="selected.summary_card.severity ?? ''" />
+            <span>{{ selected.summary_card.summary || '（无诊断结论）' }}</span>
           </div>
           <p v-if="selected.summary_card.note" class="hmi-sub">{{ selected.summary_card.note }}</p>
         </section>

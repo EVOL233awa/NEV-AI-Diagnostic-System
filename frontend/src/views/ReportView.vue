@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, Printer } from '@element-plus/icons-vue'
-import { fetchAppointmentDetail, type AppointmentInfo, type AppointmentStatus } from '../api/client'
+import { fetchAppointmentDetail, normalizeSummaryCard, type AppointmentInfo, type AppointmentStatus } from '../api/client'
 
 const STATUS_META: Record<AppointmentStatus, string> = {
   pending: '待接单',
@@ -18,12 +18,17 @@ const loading = ref(true)
 const error = ref('')
 const generatedAt = new Date().toLocaleString('zh-CN')
 
-const severity = computed(() => appt.value?.summary_card?.severity ?? 'green')
+const card = computed(() => normalizeSummaryCard(appt.value?.summary_card))
+const severity = computed(() => card.value?.severity ?? 'none')
 const severityLabel = computed(() => {
   if (severity.value === 'red') return '红色 · 尽快检修'
   if (severity.value === 'yellow') return '黄色 · 建议到店检查'
-  return '绿色 · 正常范围'
+  if (severity.value === 'green') return '绿色 · 正常范围'
+  return '未评估'
 })
+const hypotheses = computed(() => card.value?.hypotheses ?? [])
+const steps = computed(() => card.value?.steps ?? [])
+const pendingChecks = computed(() => card.value?.pending_checks ?? [])
 
 function fmtTime(iso: string | null): string {
   return iso ? iso.replace('T', ' ').slice(0, 16) : '—'
@@ -86,23 +91,23 @@ onMounted(load)
           <span class="sev-chip">{{ severityLabel }}</span>
           <span class="diag-label">AI 诊断结论</span>
         </div>
-        <p v-if="appt.summary_card" class="summary">{{ appt.summary_card.summary }}</p>
+        <p v-if="card?.summary" class="summary">{{ card.summary }}</p>
         <p v-else class="muted">该预约没有关联的 AI 诊断结论。</p>
 
-        <template v-if="appt.summary_card">
-          <div v-if="appt.summary_card.hypotheses.length" class="section">
+        <template v-if="card">
+          <div v-if="hypotheses.length" class="section">
             <h3>故障假设</h3>
-            <ul><li v-for="h in appt.summary_card.hypotheses" :key="h">{{ h }}</li></ul>
+            <ul><li v-for="h in hypotheses" :key="h">{{ h }}</li></ul>
           </div>
-          <div v-if="appt.summary_card.steps.length" class="section">
+          <div v-if="steps.length" class="section">
             <h3>建议检修步骤</h3>
-            <ol><li v-for="s in appt.summary_card.steps" :key="s">{{ s }}</li></ol>
+            <ol><li v-for="s in steps" :key="s">{{ s }}</li></ol>
           </div>
-          <div v-if="appt.summary_card.pending_checks.length" class="section">
+          <div v-if="pendingChecks.length" class="section">
             <h3>仍需到店确认</h3>
-            <ul><li v-for="c in appt.summary_card.pending_checks" :key="c">{{ c }}</li></ul>
+            <ul><li v-for="c in pendingChecks" :key="c">{{ c }}</li></ul>
           </div>
-          <p v-if="appt.summary_card.note" class="note">车主说明：{{ appt.summary_card.note }}</p>
+          <p v-if="card.note" class="note">车主说明：{{ card.note }}</p>
         </template>
       </section>
 

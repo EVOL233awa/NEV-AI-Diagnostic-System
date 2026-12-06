@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
@@ -9,6 +9,7 @@ import {
   createCase,
   fetchAppointmentDialog,
   listAppointments,
+  normalizeSummaryCard,
   oneLine,
   localIso,
   type AppointmentInfo,
@@ -67,6 +68,18 @@ const filtered = computed(() => {
 })
 
 const paged = computed(() => filtered.value.slice((page.value - 1) * PAGE_SIZE, page.value * PAGE_SIZE))
+
+// 关键词是前端过滤：不重置页码会停在越界页，表格空且分页器因结果不足一页而隐藏
+watch(keyword, () => {
+  page.value = 1
+})
+
+watch(filtered, (list) => {
+  const maxPage = Math.max(1, Math.ceil(list.length / PAGE_SIZE))
+  if (page.value > maxPage) page.value = maxPage
+})
+
+const detailCard = computed(() => normalizeSummaryCard(detail.value?.summary_card))
 
 const rows = computed<Record<string, unknown>[]>(() =>
   paged.value.map((item) => ({
@@ -132,8 +145,10 @@ async function loadDialog(a: AppointmentInfo): Promise<void> {
   }
   try {
     const data = await fetchAppointmentDialog(a.id)
+    if (detail.value?.id !== a.id) return
     dialogMessages.value = data.messages
   } catch (e) {
+    if (detail.value?.id !== a.id) return
     dialogBlocked.value = extractError(e)
   }
 }
@@ -280,22 +295,22 @@ onMounted(refresh)
           <StatusChip :label="STATUS_META[detail.status].label" :tone="STATUS_META[detail.status].tone" dot />
         </div>
 
-        <section v-if="detail.summary_card" class="detail-block summary-card">
+        <section v-if="detailCard" class="detail-block summary-card">
           <h3>AI 诊断摘要卡（始终可见）</h3>
           <div class="summary-line">
-            <SeverityBadge :severity="detail.summary_card.severity" />
-            <span>{{ detail.summary_card.summary }}</span>
+            <SeverityBadge :severity="detailCard.severity" />
+            <span>{{ detailCard.summary || '（无诊断结论）' }}</span>
           </div>
-          <ul v-if="detail.summary_card.hypotheses.length">
-            <li v-for="h in detail.summary_card.hypotheses" :key="h">{{ h }}</li>
+          <ul v-if="detailCard.hypotheses.length">
+            <li v-for="h in detailCard.hypotheses" :key="h">{{ h }}</li>
           </ul>
-          <ol v-if="detail.summary_card.steps.length">
-            <li v-for="s in detail.summary_card.steps" :key="s">{{ s }}</li>
+          <ol v-if="detailCard.steps.length">
+            <li v-for="s in detailCard.steps" :key="s">{{ s }}</li>
           </ol>
-          <p v-if="detail.summary_card.pending_checks.length" class="muted">
-            待确认：{{ detail.summary_card.pending_checks.join('；') }}
+          <p v-if="detailCard.pending_checks.length" class="muted">
+            待确认：{{ detailCard.pending_checks.join('；') }}
           </p>
-          <p v-if="detail.summary_card.note" class="muted">车主说明：{{ detail.summary_card.note }}</p>
+          <p v-if="detailCard.note" class="muted">车主说明：{{ detailCard.note }}</p>
         </section>
 
         <section class="detail-block">

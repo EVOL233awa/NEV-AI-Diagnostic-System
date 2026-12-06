@@ -317,13 +317,17 @@ async function onNewSession(): Promise<void> {
   }
 }
 
+let openSeq = 0
+
 async function openSession(id: number): Promise<void> {
   if (sending.value) return
+  const seq = ++openSeq
   activeId.value = id
   drawerOpen.value = false
   turns.value = []
   try {
     const { messages, pending_questions } = await listMessages(id)
+    if (seq !== openSeq) return
     for (const m of messages as HistoryMessage[]) {
       turns.value.push(
         reactive<Turn>({
@@ -353,6 +357,7 @@ async function openSession(id: number): Promise<void> {
       )
     }
   } catch (err) {
+    if (seq !== openSeq) return
     ElMessage.error(err instanceof Error ? err.message : '加载会话失败')
   }
   void scrollBottom()
@@ -615,7 +620,7 @@ onMounted(async () => {
               </div>
               <p v-if="evidenceLine(turn)" class="evidence-line">✓ {{ evidenceLine(turn) }}</p>
               <el-button
-                v-if="turn.diag.severity !== 'green'"
+                v-if="turn.diag.severity !== 'green' && auth.user?.role === 'owner'"
                 class="book-btn"
                 type="warning"
                 size="small"
@@ -747,7 +752,7 @@ onMounted(async () => {
   display: flex;
   flex-direction: column;
   border-inline-end: 1px solid var(--hmi-line);
-  background: rgba(11, 18, 23, 0.7);
+  background: var(--hmi-chrome-bg);
 }
 
 .pane-head {
@@ -856,7 +861,7 @@ onMounted(async () => {
   min-block-size: 52px;
   padding: 0.45rem 0.9rem;
   border-block-end: 1px solid var(--hmi-line);
-  background: rgba(11, 18, 23, 0.55);
+  background: var(--hmi-chrome-bg);
 }
 
 .title-block {
@@ -1209,7 +1214,7 @@ onMounted(async () => {
   padding: 0.65rem clamp(0.7rem, 2vw, 1.2rem);
   padding-block-end: calc(0.65rem + env(safe-area-inset-bottom, 0px));
   border-block-start: 1px solid var(--hmi-line);
-  background: rgba(11, 18, 23, 0.82);
+  background: var(--hmi-chrome-bg-strong);
 }
 
 .composer-input {
@@ -1255,6 +1260,14 @@ onMounted(async () => {
   .chat-head .mobile-only:last-child {
     display: inline-flex;
     margin-inline-start: auto;
+  }
+}
+
+/* 901–1023px：侧栏已隐藏但移动底栏仍在，输入区要让出底栏高度 */
+@media (max-width: 1023px) {
+  .chat-page {
+    block-size: calc(100vh - var(--hmi-topbar-h) - var(--hmi-tabbar-h));
+    block-size: calc(100dvh - var(--hmi-topbar-h) - var(--hmi-tabbar-h));
   }
 }
 

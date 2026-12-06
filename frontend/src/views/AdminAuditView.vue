@@ -15,18 +15,20 @@ const range = ref<[Date, Date] | null>(null)
 const detailOpen = ref(false)
 const selected = ref<AuditLogInfo | null>(null)
 
+// 与后端实际写入的 AuditLog.action 对齐（backend/api/*、backend/core/tools/registry.py、backend/seed/seed.py）
 const ACTIONS = [
-  '', 'login', 'login_failed', 'login_locked', 'user_create', 'user_update', 'password_reset',
+  '', 'login', 'login_failed', 'login_locked', 'user_create', 'user_update', 'password_reset', 'password_set',
   'appointment_create', 'appointment_accept', 'appointment_complete', 'appointment_cancel',
   'case_create', 'vehicle_add', 'vehicle_update', 'vehicle_delete',
-  'privacy_update', 'change_password', 'admin_view_diagnosis',
-  'superadmin_config_update', 'superadmin_password_change', 'superadmin_password_reset',
+  'privacy_update', 'preferences_update', 'change_password', 'asr_transcribe', 'admin_view_diagnosis',
+  'search_quota_blocked', 'superadmin_config_update', 'superadmin_password_set',
+  'superadmin_password_env_sync', 'superadmin_password_generated', 'seed_account_created', 'seed_vehicle_created',
 ]
 
 const SENSITIVE = new Set([
-  'login_failed', 'login_locked', 'password_reset', 'change_password', 'user_update',
+  'login_failed', 'login_locked', 'password_reset', 'password_set', 'change_password', 'user_update',
   'vehicle_delete', 'admin_view_diagnosis', 'superadmin_config_update',
-  'superadmin_password_change', 'superadmin_password_reset',
+  'superadmin_password_set', 'superadmin_password_env_sync', 'superadmin_password_generated',
 ])
 
 const columns: TableColumn[] = [

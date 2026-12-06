@@ -206,7 +206,7 @@ onMounted(async () => {
             <Gauge :value="costUse" label="全局预算用量" tone="danger" :size="104" />
           </div>
           <p v-else class="hmi-sub">
-            三项限额均未配置（null），当前不限制；若长期公网运行，可在系统参数页填入正数启用。
+            三项限额均未配置，当前不限制；若长期公网运行，可在系统参数页填入正数启用。
           </p>
 
           <div v-if="stats.consumption?.top_users.length" class="top-users">

@@ -84,11 +84,15 @@ function selectDoc(doc: KbDocumentInfo): void {
 async function loadChunks(id: number): Promise<void> {
   previewLoading.value = true
   try {
-    previewChunks.value = await listKbChunks(id)
+    const chunks = await listKbChunks(id)
+    // 快速切换文档时晚到的旧响应不能覆盖当前预览
+    if (previewDocId.value !== id) return
+    previewChunks.value = chunks
   } catch {
+    if (previewDocId.value !== id) return
     ElMessage.error('加载分片失败')
   } finally {
-    previewLoading.value = false
+    if (previewDocId.value === id) previewLoading.value = false
   }
 }
 
