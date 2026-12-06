@@ -84,7 +84,25 @@ def search(
 
     # 关键词路保底：向量路不可用或零召回时才启用（主路切换依据见模块 docstring）
     if not ranked.get("vec"):
-        ranked["bm25"] = bm25_index.search(db, query, category=None, top_k=CANDIDATE_PER_LEG * 3)
+        ranked["bm25"] = bm25_index.search(db, query, category=category, top_k=CANDIDATE_PER_LEG * 3)
+
+    if category:
+        # 类别必须下推到候选层：融合后再过滤的话，目标类别的块可能在进 top_k*3 之前
+        # 就被其他类别挤掉，窄类别（maintenance/dtc/case）检索直接返回空。
+        candidate_ids = {cid for ranking in ranked.values() for cid, _score in ranking}
+        cats = dict(db.execute(
+            select(KbChunk.id, KbDocument.category)
+            .join(KbDocument, KbChunk.document_id == KbDocument.id)
+            .where(KbChunk.id.in_(candidate_ids), KbDocument.status == "ready")
+        ).all()) if candidate_ids else {}
+        ranked = {
+            leg: [(cid, score) for cid, score in ranking if cats.get(cid) == category]
+            for leg, ranking in ranked.items()
+        }
+        ranked = {leg: ranking for leg, ranking in ranked.items() if ranking}
+        if not ranked:
+            # 向量候选全被类别过滤掉 = 该类别零召回：关键词路按类别补一次，避免空结果
+            ranked["bm25"] = bm25_index.search(db, query, category=category, top_k=CANDIDATE_PER_LEG * 3)
 
     fused = _rrf_fuse(ranked, top_k=top_k * 3)
     if not fused:

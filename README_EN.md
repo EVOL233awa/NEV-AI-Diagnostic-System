@@ -35,16 +35,16 @@ The model autonomously calls knowledge-base search, DTC lookup, web verification
 The built-in knowledge base has 300+ entries (195 OBD-II codes and 105 EV knowledge sections), chunked by document structure. bge-m3 vector recall is followed by cloud reranking; if the embedding service is unavailable or returns no results, retrieval falls back to BM25 keyword search. Retrieval quality is guarded by a 50-case evaluation gate (100% top-3 hit rate).
 
 **Service loop**
-Diagnosis card → one-click booking → staff accept/reschedule → repair result → store case → HTML printout. A state machine governs transitions, and new orders trigger a 30-second polling reminder. Owners decide whether staff may view the original conversation.
+Diagnosis card → one-click booking → staff accept/reschedule → repair result → case submitted for admin approval → HTML printout. A state machine governs transitions, and new orders trigger a 30-second polling reminder. Owners decide whether staff may view the original conversation.
 
 **Four consoles**
 17 routes share one app shell, sidebar, top bar and mobile tab bar, with five responsive widths from 360 to 1440. Dark cockpit theme, light print theme, and system/light/dark theme options; PWA install, keyboard focus and 44px touch targets.
 
 **Administration and operations**
-Admins get diagnosis QC, knowledge-base management with a retrieval test bench, member roles, statistics and audit logs. The superadmin console configures the main model (including aux key), embeddings, reranking, web search, ASR, quotas and agent parameters online, with hot reload and one-way key masking. Search and ASR usage record calls, duration and estimated cost in CNY; per-user or global daily quotas are optional and unlimited by default.
+Admins get diagnosis QC, knowledge-base management with a retrieval test bench, case approval, member roles, statistics and audit logs. The superadmin console configures the main model (including aux key), embeddings, reranking, web search, ASR, quotas, the case settlement switch and agent parameters online, with hot reload and one-way key masking. Search and ASR usage record calls, duration and estimated cost in CNY; per-user or global daily quotas are optional and unlimited by default.
 
 **Security and privacy**
-JWT role-based authorization for four roles (owner / staff / admin / superadmin), PBKDF2-SHA256 password hashing, login failure rate limiting, CSP and security headers, upload size and type limits. The diagnosis summary card is always visible to staff; the original conversation is visible only after the owner enables "Staff can view my conversation", otherwise the API masks it and writes an audit entry.
+JWT role-based authorization for four roles (owner / staff / admin / superadmin), PBKDF2-SHA256 password hashing, login failure rate limiting, CSP and security headers, upload size and type limits. The diagnosis summary card is always visible to staff; the original conversation is visible only after the owner enables "Staff can view my conversation", otherwise the API masks it and writes an audit entry. Without that consent, diagnosis QC returns only the diagnosis and its evidence chain, and masks the session title, case notes, plate number and VIN.
 
 ## Architecture and layout
 
@@ -107,7 +107,7 @@ backend/
   rag/                   vector retrieval, BM25, reranking, chunk ingestion, evaluation gate
   seed/                  demo accounts, demo vehicle, built-in knowledge base
 frontend/                Vue 3 + TypeScript + Vite + Element Plus (17 routes)
-tests/                   pytest regression suite (224 cases)
+tests/                   pytest regression suite (244 cases)
 docs/                    architecture, user guide, screenshots
 data/                    runtime: config.json / data.db / logs/ (not committed)
 ```
@@ -160,6 +160,7 @@ Minimal `data/config.json`:
 | `asr.provider` | Speech recognition provider: `deepseek` / `openai` | `deepseek` |
 | `asr.max_seconds` / `asr.max_bytes` | Per-recording duration and size limits | `120` / `8388608` |
 | `quota.*` | Per-user daily ASR seconds, search calls, and global daily budget (CNY) | `null` (unlimited) |
+| `cases.settle_enabled` | Whether submitting and approving cases is allowed | `false` |
 | `cors_origins` | Cross-origin allowlist | local and demo domains |
 | `security.jwt_secret` | JWT signing key | generated on first start |
 | `superadmin.password` | superadmin password | generated on first start |
@@ -183,6 +184,7 @@ superadmin gets a 20-character random password on first start. When the source i
 - When reranking is disabled or unavailable: vector recall keeps its original order and retrieval continues.
 - When no Tavily key is configured: the `web_search` tool is disabled; other tools are unaffected.
 - When the owner has not enabled "Staff can view my conversation": staff and admins see only the diagnosis summary card, and API calls for the original conversation return 403.
+- When `cases.settle_enabled` is `false` (the default): staff submissions and admin approvals are both rejected; once enabled, a submission stays pending until an admin approves it, and only then is it written to the knowledge base. A rejected session can be submitted again.
 - When a quota is `null` or `0`: unlimited; a positive value enforces a daily limit and rejected requests are audited.
 - When an external service fails: context compression keeps the most recent turns, search falls back to Tavily or the knowledge base, and ASR failure does not block text input.
 
@@ -197,11 +199,11 @@ Known limitations:
 
 ```bash
 python -m pip install -r requirements-dev.txt
-python -m pytest tests/            # 224 passed, offline temp DB, real data/ untouched
+python -m pytest tests/            # 244 passed, offline temp DB, real data/ untouched
 cd frontend && npm run typecheck && npm run test && npm run build
 ```
 
-The front-end Vitest suite has 11 cases covering the recording state machine and WAV encoding. The back end covers chunking and retrieval, context compression, tool-call consistency, evidence chain, permission matrix, appointment transitions, privacy gate, ASR quotas, search fallback, login rate limiting, config migration and atomic writes; all external model calls are mocked.
+The front-end Vitest suite has 15 cases covering the recording state machine, WAV encoding and summary-card normalization. The back end covers chunking and retrieval, context compression, tool-call consistency, evidence chain, permission matrix, appointment transitions, privacy gate, ASR quotas, search fallback, login rate limiting, config migration and atomic writes; all external model calls are mocked.
 
 ## License
 

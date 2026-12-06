@@ -226,6 +226,7 @@ async def _tool_web_search(db: Session, query: str, ctx: ToolContext | None = No
 def vehicle_summary_line(db: Session, session: ChatSession) -> str:
     """当前车主车辆档案 + 近 3 条历史诊断结论（跨会话归档）。
     供 get_vehicle_profile 工具与 runner 的状态卡注入块共用；无档案返回空串。"""
+    from backend.core.agent.runner import normalize_diag
     from backend.db.models import Message, OwnerVehicle
 
     # 优先会话绑定的车，其次车主名下绑定的车
@@ -262,8 +263,8 @@ def vehicle_summary_line(db: Session, session: ChatSession) -> str:
                 .order_by(Message.id.desc())
                 .limit(1)
             ).scalar()
-            if diag is not None and diag.diag_json:
-                d = diag.diag_json
+            if diag is not None and isinstance(diag.diag_json, dict):
+                d = normalize_diag(diag.diag_json)
                 line += f"\n历史诊断（会话「{s.title}」）：{d.get('severity', '?')} — {d.get('summary', '')}"
         blocks.append(line)
     return "\n\n".join(blocks)

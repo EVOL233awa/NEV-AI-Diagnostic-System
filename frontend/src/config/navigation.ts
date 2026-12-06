@@ -49,6 +49,7 @@ export const NAV_BY_ROLE: Record<Role, NavItem[]> = {
     { label: '统计看板', to: '/admin/stats', icon: TrendCharts, mobile: true },
     { label: '知识库', to: '/admin/kb', icon: Files, mobile: true },
     { label: '成员管理', to: '/admin/users', icon: User },
+    { label: '案例审批', to: '/cases', icon: Document },
     { label: '审计日志', to: '/admin/audit', icon: List },
     { label: '诊断台', to: '/chat', icon: ChatDotRound },
     { label: '设置', to: '/settings', icon: Setting },

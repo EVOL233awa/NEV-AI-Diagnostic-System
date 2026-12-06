@@ -203,7 +203,10 @@ def get_stats(db: DbSession, admin: User = Depends(require_roles("admin"))) -> d
             "month": _usage_window(db, month_start, tid),
         },
         "appointments": {status: count for status, count in appt_rows},
-        "cases": db.execute(select(func.count(Case.id)).where(Case.tenant_id == tid)).scalar() or 0,
+        # 只统计已批准入库的案例：待批准/驳回的不算沉淀
+        "cases": db.execute(
+            select(func.count(Case.id)).where(Case.tenant_id == tid, Case.status == "approved")
+        ).scalar() or 0,
         "users": db.execute(select(func.count(User.id)).where(User.tenant_id == tid, User.disabled.is_(False))).scalar() or 0,
         "consumption": _today_consumption(db, tid),
         "usage_daily": _daily_usage(db, tid),

@@ -65,6 +65,7 @@ def test_detail_includes_related_cases(client, db_session, staff_headers):
     db_session.add(Case(
         tenant_id=1, title="P0300 失火检修", symptoms="怠速抖动",
         diagnosis="点火线圈故障", repair_result="更换点火线圈",
+        status="approved",  # 只有管理员批准过的案例才进故障码关联结果
     ))
     db_session.commit()
     body = client.get("/api/dtc/P0300", headers=staff_headers).json()

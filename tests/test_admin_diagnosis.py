@@ -1,7 +1,14 @@
 """管理员诊断质控：权限、阶段回退、原文授权、trace 脱敏、假设↔证据映射、审计。"""
 from __future__ import annotations
 
-from backend.db.models import AuditLog, Message, RetrievalTrace, Session as ChatSession, User
+from backend.db.models import (
+    AuditLog,
+    Message,
+    RetrievalTrace,
+    Session as ChatSession,
+    User,
+    VehicleProfile,
+)
 from backend.seed.seed import SUPERADMIN_ENV_VAR, reset_superadmin_password
 
 
@@ -165,6 +172,78 @@ class TestDetailPrivacy:
         assert trace["snippet"] == "知识库原文片段"
         owner.privacy_share_dialog = False
         db_session.commit()
+
+
+class TestPrivacyGating:
+    def test_unauthorized_masks_title_notes_and_vehicle(self, client, db_session, admin_headers):
+        owner = _owner(db_session)
+        owner.privacy_share_dialog = False
+        vehicle = VehicleProfile(
+            tenant_id=owner.tenant_id, brand="比亚迪", model_name="汉 EV", model_year="2023",
+            power_type="EV", vin="LSVPRIV000000001", plate_no="桂A·9P001",
+        )
+        db_session.add(vehicle)
+        db_session.flush()
+        session = _session(db_session, owner=owner, title="隐私门控-未授权", notes={
+            "stage": "verification",
+            "vehicle": "2023款 汉 EV VIN LSVPRIV000000001",
+            "symptoms": ["充不进电"],
+        })
+        session.vehicle_id = vehicle.id
+        db_session.commit()
+
+        detail = client.get(f"/api/admin/diagnosis/sessions/{session.id}", headers=admin_headers).json()
+        assert detail["session"]["title"] == "（车主未授权）"
+        # 状态卡只保留阶段字段：vehicle/symptoms 是车主原话派生
+        assert detail["session"]["case_notes"] == {"stage": "verification"}
+        assert detail["vehicle"]["plate_no"] == "" and detail["vehicle"]["vin"] == ""
+        assert detail["vehicle"]["brand"] == "比亚迪"
+
+        rows = client.get(
+            "/api/admin/diagnosis/sessions", headers=admin_headers, params={"q": "隐私门控"},
+        ).json()["items"]
+        row = next(r for r in rows if r["id"] == session.id)
+        assert row["title"] == "（车主未授权）"
+        assert row["vehicle"]["plate_no"] == "" and row["vehicle"]["vin"] == ""
+
+    def test_authorized_keeps_title_notes_and_vehicle(self, client, db_session, admin_headers):
+        owner = _owner(db_session)
+        owner.privacy_share_dialog = True
+        vehicle = VehicleProfile(
+            tenant_id=owner.tenant_id, brand="比亚迪", model_name="汉 EV", model_year="2023",
+            power_type="EV", vin="LSVPRIV000000002", plate_no="桂A·9P002",
+        )
+        db_session.add(vehicle)
+        db_session.flush()
+        session = _session(db_session, owner=owner, title="隐私门控-已授权", notes={
+            "stage": "hypothesis", "symptoms": ["充不进电"],
+        })
+        session.vehicle_id = vehicle.id
+        db_session.commit()
+
+        detail = client.get(f"/api/admin/diagnosis/sessions/{session.id}", headers=admin_headers).json()
+        assert detail["session"]["title"] == "隐私门控-已授权"
+        assert detail["session"]["case_notes"]["symptoms"] == ["充不进电"]
+        assert detail["vehicle"]["plate_no"] == "桂A·9P002"
+        owner.privacy_share_dialog = False
+        db_session.commit()
+
+
+class TestListPagination:
+    def test_pages_beyond_500_sessions(self, client, db_session, admin_headers):
+        """原来 limit(500) 后再过滤：第 501 条起永远翻不到，total 也只反映前 500 条。"""
+        owner = _owner(db_session)
+        db_session.add_all([
+            ChatSession(tenant_id=owner.tenant_id, user_id=owner.id, title=f"分页样本-{i:03d}", channel="owner")
+            for i in range(520)
+        ])
+        db_session.commit()
+        body = client.get(
+            "/api/admin/diagnosis/sessions", headers=admin_headers,
+            params={"q": "分页样本", "stage": "intake", "limit": 20, "offset": 500},
+        ).json()
+        assert body["total"] == 520
+        assert len(body["items"]) == 20
 
 
 class TestListAndOverview:

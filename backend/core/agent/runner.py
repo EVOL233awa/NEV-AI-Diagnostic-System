@@ -172,14 +172,19 @@ def _evidence_ids(value: object) -> list[str]:
     return ids[:20]
 
 
-def normalize_diag(diag: dict) -> dict:
+def normalize_diag(diag: object) -> dict:
     """归一化模型诊断 JSON：hypotheses=[{title, evidence_ids?}]、steps/pending_checks=[str]。
 
     模型不一定守 JSON 契约（实测会把 hypotheses 给成字符串数组、或用 cause/name 作键），
     在入库与下发前统一归一，消费方（预约摘要卡/案例沉淀/前端诊断卡）不再各自防御。
     hypothesis.evidence（内部证据编号）保留为 evidence_ids 供管理员证据链映射；
     车主/店员接口必须经 public_diag() 剥除后再下发。
+    非 dict（历史行里的字符串/数组形状，迁移只清了 'null'）退化为空结论，
+    避免消费方 .get 抛 500；「没有结论」由调用方按 isinstance 判定。
     """
+    if not isinstance(diag, dict):
+        return {"severity": "yellow", "summary": "", "hypotheses": [], "steps": [], "pending_checks": []}
+
     def _str_list(v: object) -> list[str]:
         if not isinstance(v, list):
             return []
@@ -211,8 +216,10 @@ def normalize_diag(diag: dict) -> dict:
     return normalized
 
 
-def public_diag(diag: dict) -> dict:
+def public_diag(diag: object) -> dict:
     """车主/店员可见版本：只保留 hypothesis 标题，剥除内部证据编号。"""
+    if not isinstance(diag, dict):
+        return {"severity": "yellow", "summary": "", "hypotheses": []}
     result = dict(diag)
     result["hypotheses"] = [
         {"title": h.get("title", "")}
@@ -238,6 +245,47 @@ def _parse_diag_json(content: str) -> dict | None:
     return None
 
 
+_UNTRUSTED_BLOCK_RE = re.compile(r"<untrusted_web_result\b.*?</untrusted_web_result>", re.DOTALL)
+_UNTRUSTED_CLOSE = "</untrusted_web_result>"
+
+
+def truncate_tool_result(result: str, max_chars: int) -> str:
+    """单条工具结果预算内截断；不可信网页块按整块取舍。
+
+    网页检索结果由多个 <untrusted_web_result>…</untrusted_web_result> 块拼成，
+    整体 [:n] 截断会切掉闭合标签并丢掉后续整块证据，模型随即失去「不可信数据边界」。
+    """
+    if len(result) <= max_chars:
+        return result
+    blocks = _UNTRUSTED_BLOCK_RE.findall(result)
+    if not blocks or result.strip() != "\n\n".join(blocks).strip():
+        return result[:max_chars]
+
+    kept: list[str] = []
+    used = 0
+    for block in blocks:
+        cost = len(block) + (2 if kept else 0)
+        if used + cost > max_chars:
+            break
+        kept.append(block)
+        used += cost
+    if kept:
+        text = "\n\n".join(kept)
+        dropped = len(blocks) - len(kept)
+        if dropped:
+            text += f"\n\n（另有 {dropped} 条检索结果因长度预算未纳入）"
+        return text
+
+    # 单块就超预算：保住开标签与闭合标签，只截正文
+    block = blocks[0]
+    head_end = block.find("\n")
+    head = block[: head_end + 1] if head_end != -1 else ""
+    budget = max_chars - len(head) - len(_UNTRUSTED_CLOSE) - 32
+    if budget <= 0:
+        return head + "（内容已截断）\n" + _UNTRUSTED_CLOSE
+    return head + block[head_end + 1 : head_end + 1 + budget] + "\n（内容已截断）\n" + _UNTRUSTED_CLOSE
+
+
 def _split_summary_and_json(content: str) -> tuple[str, dict | None]:
     diag = _parse_diag_json(content)
     summary = re.sub(r"```json\s*\{.*?\}\s*```", "", content, flags=re.DOTALL).strip()
@@ -255,6 +303,19 @@ class AgentRunner:
     def build_system_prompt(self) -> str:
         # 状态卡不放 system（每轮变化会破坏 DeepSeek 前缀缓存），改为末尾临时注入
         return SYSTEM_PROMPT_TEMPLATE.format(today=datetime.now().strftime("%Y-%m-%d"))
+
+    def _touch_session(self, session: ChatSession, *, concluded: bool = False, reopen: bool = False) -> None:
+        """会话排序与状态。
+
+        updated_at 的 onupdate 只在 Session 行自身变更时触发，新增 Message 不会触碰它；
+        不显式写的话，长期会话不会因新消息上浮，管理员列表与聊天列表排序失真。
+        concluded=True 置 closed（已出结构化结论），reopen=True 在车主继续发消息时复开。
+        """
+        session.updated_at = datetime.now()
+        if concluded:
+            session.status = "closed"
+        elif reopen and session.status != "active":
+            session.status = "active"
 
     def _merge_case_notes(self, session: ChatSession, args: dict) -> None:
         """update_case_notes 合并策略：字符串覆盖，列表追加去重（保序），阶段变化记历史。"""
@@ -395,6 +456,8 @@ class AgentRunner:
                     tenant_id=session.tenant_id, session_id=session.id, role="user", content=user_content
                 )
             )
+        # 车主继续发消息即复开：closed 只表示「已出结论」，不是会话终态
+        self._touch_session(session, reopen=True)
 
         tool_round = 0
         ask_user_count = 0
@@ -456,6 +519,7 @@ class AgentRunner:
                 db.flush()
                 self._persist_traces(db, session, final_row.id, traces)
                 traces.clear()
+                self._touch_session(session, concluded=diag is not None)
                 db.commit()
                 if diag:
                     await emit("diag_final", public_diag(diag))
@@ -467,22 +531,26 @@ class AgentRunner:
             if tool_round > max_tool_rounds:
                 truncated = "（已达单轮工具调用上限，基于已有证据直接给结论）"
                 summary, diag = _split_summary_and_json(assistant_text) if assistant_text.strip() else (truncated, None)
+                # 兜底结论必须与 SSE 下发的一致落库：只发事件不写 diag_json 的话，
+                # 刷新后历史没有结构化诊断，管理端结论率/预约摘要卡/案例沉淀都读不到
+                limit_diag = diag or normalize_diag({
+                    "severity": "yellow", "summary": truncated,
+                    "hypotheses": [], "steps": [], "pending_checks": [],
+                })
                 limit_row = Message(
                     tenant_id=session.tenant_id,
                     session_id=session.id,
                     role="assistant",
                     content=summary or truncated,
-                    diag_json=diag,
+                    diag_json=limit_diag,
                 )
                 db.add(limit_row)
                 db.flush()
                 self._persist_traces(db, session, limit_row.id, traces)
                 traces.clear()
+                self._touch_session(session, concluded=True)
                 db.commit()
-                await emit("diag_final", public_diag(diag or {
-                    "severity": "yellow", "summary": truncated,
-                    "hypotheses": [], "steps": [], "pending_checks": [],
-                }))
+                await emit("diag_final", public_diag(limit_diag))
                 await emit("done", {})
                 return "done"
 
@@ -504,6 +572,7 @@ class AgentRunner:
                 tool_calls=[{"id": tc.id, "name": tc.name, "arguments": tc.arguments} for tc in tool_calls],
             )
             db.add(assistant_row)
+            self._touch_session(session)
             db.commit()
             last_assistant_id = assistant_row.id
 
@@ -524,6 +593,7 @@ class AgentRunner:
                             role="tool", content=result, tool_call_id=tc.id,
                         )
                     )
+                    self._touch_session(session)
                     db.commit()
                     continue
 
@@ -540,6 +610,7 @@ class AgentRunner:
                                 role="tool", content=result, tool_call_id=tc.id,
                             )
                         )
+                        self._touch_session(session)
                         db.commit()
                         continue
                     try:
@@ -565,6 +636,7 @@ class AgentRunner:
                     # 挂起也落证据：续答轮引用旧编号时仍能映射到 retrieval_traces
                     self._persist_traces(db, session, last_assistant_id, traces)
                     traces.clear()
+                    self._touch_session(session)
                     db.commit()
                     return "waiting_user"
 
@@ -587,7 +659,7 @@ class AgentRunner:
                         result = f"工具参数错误：{exc}"
                     except Exception as exc:  # noqa: BLE001  工具故障转为工具结果，循环不崩
                         result = f"工具执行失败：{exc}。请换用其他工具或基于已有证据作答。"
-                result = result[:tool_result_max_chars]  # 单轮工具结果预算（≤4k token 上限的近似）
+                result = truncate_tool_result(result, tool_result_max_chars)  # 单轮工具结果预算（≤4k token 上限的近似）
                 await emit("tool_result", {"name": tc.name, "result": result[:300]})
                 messages.append({"role": "tool", "tool_call_id": tc.id, "content": result})
                 db.add(
@@ -599,6 +671,7 @@ class AgentRunner:
                         tool_call_id=tc.id,
                     )
                 )
+                self._touch_session(session)
                 db.commit()
 
         # unreachable

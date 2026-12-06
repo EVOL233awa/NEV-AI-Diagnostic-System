@@ -27,9 +27,9 @@ def _naive(dt: datetime) -> datetime:
     return dt.replace(tzinfo=None) if dt.tzinfo is not None else dt
 
 
-def _summary_card(diag: dict | None) -> dict | None:
+def _summary_card(diag: object) -> dict | None:
     """diag_json → 预约摘要卡（快照，店员接单依据；不含检索引用）。"""
-    if not diag:
+    if not isinstance(diag, dict):
         return None
     # 历史行可能存着模型未守契约的原始形状（如 hypotheses 为字符串数组），先归一
     diag = normalize_diag(diag)

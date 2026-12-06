@@ -158,6 +158,7 @@ def detail(db: Session, code: str, case_limit: int = 5) -> dict | None:
     pattern = normalized
     cases = db.execute(
         select(Case).where(
+            Case.status == "approved",  # 未批准/已驳回的案例不进故障码关联结果
             or_(
                 Case.title.contains(pattern),
                 Case.symptoms.contains(pattern),

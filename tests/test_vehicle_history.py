@@ -39,6 +39,7 @@ def _diag_message(db, vehicle_id: int, severity: str, summary: str, stage: str |
         db.add(Case(
             tenant_id=owner.tenant_id, vehicle_id=vehicle_id, session_id=session.id,
             title=summary, symptoms="", diagnosis="", repair_result="",
+            status="approved",  # 待批准/驳回的案例不算「已沉淀」
         ))
     db.commit()
     return session

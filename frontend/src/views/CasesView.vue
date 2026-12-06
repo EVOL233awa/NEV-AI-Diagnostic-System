@@ -1,21 +1,34 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { useRouter } from 'vue-router'
-import { fmtIso, listCases, oneLine, type CaseInfo } from '../api/client'
+import {
+  approveCase,
+  fmtIso,
+  listCases,
+  oneLine,
+  rejectCase,
+  type CaseInfo,
+  type CaseStatus,
+} from '../api/client'
 import DataTable from '../components/DataTable.vue'
 import PageHeader from '../components/layout/PageHeader.vue'
 import SeverityBadge from '../components/SeverityBadge.vue'
 import StatusChip from '../components/StatusChip.vue'
-import type { TableColumn } from '../components/ui-types'
+import { auth } from '../stores/auth'
+import type { ChipTone, TableColumn } from '../components/ui-types'
 
 const router = useRouter()
 const cases = ref<CaseInfo[]>([])
 const loading = ref(false)
 const keyword = ref('')
 const severityFilter = ref('')
+const statusFilter = ref<CaseStatus | ''>('')
 const detailOpen = ref(false)
 const selected = ref<CaseInfo | null>(null)
+const reviewing = ref(false)
+
+const isAdmin = computed(() => auth.user?.role === 'admin')
 
 const SEVERITY_TAG: Record<string, { severity: string; label: string }> = {
   red: { severity: 'red', label: '需尽快检修' },
@@ -26,12 +39,19 @@ const SEVERITY_TAG: Record<string, { severity: string; label: string }> = {
   正常: { severity: 'green', label: '正常' },
 }
 
+const STATUS_META: Record<CaseStatus, { label: string; tone: ChipTone }> = {
+  pending: { label: '待管理员批准', tone: 'warn' },
+  approved: { label: '已入库', tone: 'ok' },
+  rejected: { label: '已驳回', tone: 'neutral' },
+}
+
 const columns: TableColumn[] = [
   { key: 'title', label: '案例', minWidth: 210, primary: true },
   { key: 'vehicle', label: '车型', minWidth: 150 },
   { key: 'severity', label: '严重度', width: 120 },
+  { key: 'status', label: '入库状态', width: 130 },
   { key: 'symptoms', label: '症状摘要', minWidth: 220 },
-  { key: 'created_at', label: '沉淀时间', width: 130 },
+  { key: 'created_at', label: '提交时间', width: 130 },
 ]
 
 function sevMeta(c: CaseInfo): { severity: string; label: string } | null {
@@ -47,6 +67,7 @@ function diagBody(c: CaseInfo): string {
 const filtered = computed(() => {
   const q = keyword.value.trim().toLowerCase()
   return cases.value.filter((item) => {
+    if (statusFilter.value && item.status !== statusFilter.value) return false
     if (severityFilter.value) {
       const meta = sevMeta(item)
       if (!meta || meta.severity !== severityFilter.value) return false
@@ -60,6 +81,8 @@ const filtered = computed(() => {
   })
 })
 
+const pendingCount = computed(() => cases.value.filter((c) => c.status === 'pending').length)
+
 const rows = computed<Record<string, unknown>[]>(() =>
   filtered.value.map((item) => {
     const meta = sevMeta(item)
@@ -70,6 +93,9 @@ const rows = computed<Record<string, unknown>[]>(() =>
       severity: meta?.severity ?? '',
       severity_label: meta?.label ?? '',
       plate: item.plate_no || '无车牌',
+      status: item.status,
+      status_label: STATUS_META[item.status].label,
+      status_tone: STATUS_META[item.status].tone,
       symptoms: oneLine(item.symptoms || diagBody(item), 52),
       created_at: fmtIso(item.created_at),
       raw: item,
@@ -84,15 +110,58 @@ function openDetail(row: Record<string, unknown>): void {
   detailOpen.value = true
 }
 
+function extractError(e: unknown): string {
+  const resp = (e as { response?: { data?: { detail?: string } } }).response
+  return resp?.data?.detail ?? '操作失败'
+}
+
 async function refresh(): Promise<void> {
   loading.value = true
   try {
     cases.value = await listCases()
+    if (selected.value) {
+      selected.value = cases.value.find((c) => c.id === selected.value?.id) ?? null
+    }
   } catch (e) {
-    const resp = (e as { response?: { data?: { detail?: string } } }).response
-    ElMessage.error(resp?.data?.detail ?? '加载案例失败')
+    ElMessage.error(extractError(e))
   } finally {
     loading.value = false
+  }
+}
+
+async function approve(target: CaseInfo): Promise<void> {
+  reviewing.value = true
+  try {
+    const res = await approveCase(target.id)
+    ElMessage.success(`已批准并入库（${res.chunks} 个知识块）`)
+    await refresh()
+  } catch (e) {
+    ElMessage.error(extractError(e))
+  } finally {
+    reviewing.value = false
+  }
+}
+
+async function reject(target: CaseInfo): Promise<void> {
+  let note = ''
+  try {
+    const { value } = await ElMessageBox.prompt('填写驳回原因（店员可见）', '驳回案例', {
+      inputPlaceholder: '如：症状描述不足 / 结论与维修结果不一致',
+      inputValue: target.review_note ?? '',
+    })
+    note = value ?? ''
+  } catch {
+    return // 用户取消
+  }
+  reviewing.value = true
+  try {
+    await rejectCase(target.id, note)
+    ElMessage.success('已驳回，该会话可重新提交')
+    await refresh()
+  } catch (e) {
+    ElMessage.error(extractError(e))
+  } finally {
+    reviewing.value = false
   }
 }
 
@@ -101,14 +170,21 @@ onMounted(refresh)
 
 <template>
   <div class="page">
-    <PageHeader title="案例库" subtitle="门店确认的检修案例；沉淀后自动回流知识库，进入后续诊断检索范围">
+    <PageHeader title="案例库" subtitle="店员提交 → 管理员批准后才以 category=case 摄入知识库，进入后续诊断检索范围">
       <template #actions>
-        <el-button @click="router.push('/staff/appointments')">从工单沉淀案例</el-button>
+        <StatusChip v-if="pendingCount" :label="`${pendingCount} 条待批准`" tone="warn" dot />
+        <el-button @click="refresh">刷新</el-button>
+        <el-button @click="router.push('/staff/appointments')">从工单提交案例</el-button>
       </template>
     </PageHeader>
 
     <section class="filters hmi-card">
       <el-input v-model="keyword" placeholder="搜索案例标题 / 症状 / 车型 / 车牌" clearable class="q" aria-label="搜索案例" />
+      <el-select v-model="statusFilter" placeholder="入库状态" clearable class="sel" aria-label="按入库状态筛选">
+        <el-option label="待批准" value="pending" />
+        <el-option label="已入库" value="approved" />
+        <el-option label="已驳回" value="rejected" />
+      </el-select>
       <el-select v-model="severityFilter" placeholder="严重度" clearable class="sel" aria-label="按严重度筛选">
         <el-option label="红色" value="red" />
         <el-option label="黄色" value="yellow" />
@@ -135,11 +211,30 @@ onMounted(refresh)
         <SeverityBadge v-if="row.severity" :severity="String(row.severity)" />
         <StatusChip v-else label="未标注" tone="neutral" />
       </template>
+      <template #cell-status="{ row }">
+        <StatusChip :label="String(row.status_label)" :tone="row.status_tone as ChipTone" dot />
+      </template>
       <template #cell-created_at="{ row }">
         <span class="hmi-mono small">{{ row.created_at }}</span>
       </template>
       <template #actions="{ row }">
         <el-button size="small" text type="primary" @click.stop="openDetail(row)">查看</el-button>
+        <el-button
+          v-if="isAdmin && row.status === 'pending'"
+          size="small"
+          text
+          type="success"
+          :loading="reviewing"
+          @click.stop="approve(row.raw as CaseInfo)"
+        >批准</el-button>
+        <el-button
+          v-if="isAdmin && row.status === 'pending'"
+          size="small"
+          text
+          type="danger"
+          :loading="reviewing"
+          @click.stop="reject(row.raw as CaseInfo)"
+        >驳回</el-button>
       </template>
     </DataTable>
 
@@ -166,8 +261,13 @@ onMounted(refresh)
           <h4>维修验证</h4>
           <p class="pre">{{ selected.repair_result }}</p>
         </section>
+        <section v-if="selected.review_note" class="block">
+          <h4>审批意见</h4>
+          <p class="pre">{{ selected.review_note }}</p>
+        </section>
 
         <el-alert
+          v-if="selected.status === 'approved'"
           class="flow-alert"
           type="success"
           :closable="false"
@@ -175,6 +275,29 @@ onMounted(refresh)
           title="已回流知识库"
           description="该案例已按 category=case 摄入知识库，店主/店员后续诊断可通过知识库检索命中；对话原文不进入案例。"
         />
+        <el-alert
+          v-else-if="selected.status === 'pending'"
+          class="flow-alert"
+          type="warning"
+          :closable="false"
+          show-icon
+          title="待管理员批准"
+          description="批准前案例不进入知识库检索范围；被驳回后可重新提交。"
+        />
+        <el-alert
+          v-else
+          class="flow-alert"
+          type="info"
+          :closable="false"
+          show-icon
+          title="已驳回"
+          description="该案例未入库，对应会话可重新提交案例。"
+        />
+
+        <div v-if="isAdmin && selected.status === 'pending'" class="detail-actions">
+          <el-button type="primary" :loading="reviewing" @click="approve(selected)">批准并入库</el-button>
+          <el-button type="danger" plain :loading="reviewing" @click="reject(selected)">驳回</el-button>
+        </div>
         <div class="detail-actions">
           <el-button @click="router.push('/staff/dtc')">故障码速查</el-button>
           <el-button @click="router.push('/staff/appointments')">返回工单</el-button>

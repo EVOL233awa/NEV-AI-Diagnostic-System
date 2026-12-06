@@ -22,6 +22,8 @@
                   不进仓库/DB/接口响应；仅首次生成时打印到终端，env/config 来源不回显
   agent         = { ... }           可选，Agent 运行参数（键缺省回退 AGENT_DEFAULTS；
                                     superadmin 后台在线修改，除 server/security 外均热生效）
+  cases         = { settle_enabled } 案例沉淀总开关，缺省/false = 关；开启后店员可提交案例，
+                                    仍需管理员逐条批准才摄入知识库（category="case"）
   _meta         = { schema_version } 配置结构版本（迁移判据）
 
 v2.0.x 旧配置（small_model / deepseek.background_* / local_models.subagent_url / tavily）
@@ -33,6 +35,8 @@ import json
 import os
 import secrets
 import shutil
+import tempfile
+import threading
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime
@@ -54,6 +58,10 @@ APP_TITLE = "新能源汽车 AI 智能诊断系统 2.1"
 APP_VERSION = "2.1.0"
 
 SCHEMA_VERSION = 2
+
+# 超管配置写入串行化：settings.raw 是进程内共享 dict，两个并发 PUT 各自改它再落盘时，
+# 后写者会把先写者已成功的变更从内存与磁盘一起覆盖掉（RLock：save_raw 可重入）。
+CONFIG_WRITE_LOCK = threading.RLock()
 
 DEFAULT_CORS_ORIGINS = [
     "https://nev.evoidngc.top",
@@ -360,6 +368,19 @@ class Settings:
     def superadmin(self) -> dict[str, Any]:
         return self.raw.get("superadmin", {})
 
+    @property
+    def cases(self) -> dict[str, Any]:
+        return self.raw.get("cases", {})
+
+
+def case_settle_enabled() -> bool:
+    """案例沉淀总开关，默认关：关闭时店员不能提交案例，管理员也不能批准入库。
+
+    案例会以 category="case" 进入全店共享知识库，属于对外可见的数据回流，
+    因此必须显式开启 + 管理员逐条批准，而不是默认自动沉淀。
+    """
+    return bool(settings.cases.get("settle_enabled", False))
+
 
 def agent_param(key: str) -> int | float | bool:
     """Agent 运行参数热读取：config.json agent 节优先，缺省回退 AGENT_DEFAULTS。
@@ -383,29 +404,36 @@ def load_raw() -> dict[str, Any]:
 def save_raw(raw: dict[str, Any]) -> None:
     """把变更（jwt_secret / seed_admin 等非代码配置）原子写回 config.json。
 
-    先写同目录临时文件并 fsync，再 os.replace 覆盖；进程中途崩溃/磁盘满不会留下
+    先写同目录唯一临时文件并 fsync，再 os.replace 覆盖；进程中途崩溃/磁盘满不会留下
     被截断的密钥配置。Windows 上 os.replace 可原子覆盖已存在文件。
+    临时文件名带随机后缀：固定 config.json.tmp 时两个并发写会互相截断对方的临时文件，
+    先完成者 replace 后 tmp 已消失，后者 os.replace 抛 FileNotFoundError。
+    写入本身也持锁串行化：Windows 上并发 os.replace 同一目标会抛 PermissionError（共享冲突）。
     """
     CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = CONFIG_PATH.with_name(f"{CONFIG_PATH.name}.tmp")
-    try:
-        with open(tmp_path, "w", encoding="utf-8", newline="\n") as f:
-            json.dump(raw, f, ensure_ascii=False, indent=2)
-            f.write("\n")
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp_path, CONFIG_PATH)
+    with CONFIG_WRITE_LOCK:
+        fd, tmp_name = tempfile.mkstemp(
+            prefix=f"{CONFIG_PATH.name}.", suffix=".tmp", dir=str(CONFIG_PATH.parent)
+        )
+        tmp_path = Path(tmp_name)
         try:
-            os.chmod(CONFIG_PATH, 0o600)
-        except OSError:
-            pass  # Windows 上 chmod 语义有限，失败不影响写入
-    except BaseException:
-        # 失败时清掉半成品临时文件，原 config.json 保持上一版完整内容
-        try:
-            tmp_path.unlink(missing_ok=True)
-        except OSError:
-            pass
-        raise
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+                json.dump(raw, f, ensure_ascii=False, indent=2)
+                f.write("\n")
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp_path, CONFIG_PATH)
+            try:
+                os.chmod(CONFIG_PATH, 0o600)
+            except OSError:
+                pass  # Windows 上 chmod 语义有限，失败不影响写入
+        except BaseException:
+            # 失败时清掉半成品临时文件，原 config.json 保持上一版完整内容
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
 
 
 def _ensure_jwt_secret(raw: dict[str, Any]) -> str:

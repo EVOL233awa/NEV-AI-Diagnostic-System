@@ -482,6 +482,9 @@ export async function updatePreferences(theme: 'system' | 'dark' | 'light'): Pro
   await http.patch('/api/auth/preferences', { theme })
 }
 
+/** 案例状态：pending 待管理员批准 / approved 已入库知识库 / rejected 已驳回 */
+export type CaseStatus = 'pending' | 'approved' | 'rejected'
+
 export interface CaseInfo {
   id: number
   session_id: number | null
@@ -491,6 +494,11 @@ export interface CaseInfo {
   diagnosis: string
   repair_result: string
   confirmed_by: number | null
+  status: CaseStatus
+  kb_document_id: number | null
+  reviewed_by: number | null
+  reviewed_at: string | null
+  review_note: string | null
   created_at: string | null
   vehicle?: string
   plate_no?: string
@@ -501,8 +509,19 @@ export async function listCases(): Promise<CaseInfo[]> {
   return data.cases
 }
 
-export async function createCase(sessionId: number, repairResult: string): Promise<{ id: number; kb_document_id: number; chunks: number }> {
+/** 提交案例申请：只落 pending 记录，需管理员批准后才摄入知识库 */
+export async function createCase(sessionId: number, repairResult: string): Promise<{ id: number; status: CaseStatus; created_at: string }> {
   const { data } = await http.post('/api/cases', { session_id: sessionId, repair_result: repairResult })
+  return data
+}
+
+export async function approveCase(caseId: number, note = ''): Promise<{ id: number; status: CaseStatus; kb_document_id: number; chunks: number }> {
+  const { data } = await http.post(`/api/cases/${caseId}/approve`, { note })
+  return data
+}
+
+export async function rejectCase(caseId: number, note = ''): Promise<{ id: number; status: CaseStatus }> {
+  const { data } = await http.post(`/api/cases/${caseId}/reject`, { note })
   return data
 }
 
@@ -627,6 +646,7 @@ export interface SuperadminConfig {
   asr: AsrConfigView
   quota: QuotaView
   agent: AgentParams
+  cases: { settle_enabled: boolean }
   superadmin: { password_source: PasswordSource; password_set: boolean }
   server: { host: string; port: number; version: string; restart_required_keys: string[] }
 }
@@ -675,6 +695,7 @@ export interface SuperadminConfigPayload {
   }
   quota?: Partial<QuotaView>
   agent?: Partial<AgentParams>
+  cases?: { settle_enabled?: boolean }
 }
 
 export interface SlotTestResult {

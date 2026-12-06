@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 
 from backend.api.deps import DbSession, require_roles
 from backend.db.models import (
@@ -28,6 +28,8 @@ POWER_TYPES = ("EV", "PHEV", "REEV", "ICE", "")
 
 def _diag_briefs(db, vehicle_id: int, limit: int = 5, offset: int = 0) -> list[dict]:
     """某车的历史诊断摘要（severity + summary + 会话标题），不含对话原文。"""
+    from backend.core.agent.runner import normalize_diag
+
     rows = db.execute(
         select(
             Message.diag_json,
@@ -38,7 +40,9 @@ def _diag_briefs(db, vehicle_id: int, limit: int = 5, offset: int = 0) -> list[d
             Case.id,
         )
         .join(ChatSession, Message.session_id == ChatSession.id)
-        .outerjoin(Case, Case.session_id == ChatSession.id)
+        # 只认已批准入库的案例：pending/rejected 不算「已沉淀」，
+        # 也避免同一会话存在多条案例（驳回后重提）时把历史行翻倍
+        .outerjoin(Case, and_(Case.session_id == ChatSession.id, Case.status == "approved"))
         .where(ChatSession.vehicle_id == vehicle_id, Message.diag_json.is_not(None))
         .order_by(Message.id.desc())
         .limit(limit)
@@ -47,10 +51,12 @@ def _diag_briefs(db, vehicle_id: int, limit: int = 5, offset: int = 0) -> list[d
     items = []
     for diag, created, session_id, title, notes, case_id in rows:
         stage = notes.get("stage") if isinstance(notes, dict) else None
+        # 历史行可能是字符串/数组等未守契约形状：非 dict 一律按「无结论」展示，不 500
+        brief = normalize_diag(diag) if isinstance(diag, dict) else {}
         items.append({
             "session_id": session_id,
-            "severity": diag.get("severity", "?") if diag else "?",
-            "summary": diag.get("summary", "") if diag else "",
+            "severity": brief.get("severity") or "?",
+            "summary": brief.get("summary") or "",
             "session_title": title,
             "stage": stage if stage in ("intake", "hypothesis", "verification", "conclusion") else None,
             "has_case": case_id is not None,

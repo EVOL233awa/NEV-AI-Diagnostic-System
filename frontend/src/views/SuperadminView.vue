@@ -31,14 +31,19 @@ const testingBase = ref(false)
 const baseHealth = ref<HealthResp | null>(null)
 
 async function testBaseConnection(): Promise<void> {
-  setApiBase(apiBase.value.trim())
+  const candidate = apiBase.value.trim()
+  const previous = getApiBase()
   testingBase.value = true
   baseHealth.value = null
+  // 先用候选地址试连：失败必须回滚，否则坏地址会写进 localStorage 让整站接口失效
+  setApiBase(candidate)
   try {
     baseHealth.value = await fetchHealth()
     ElMessage.success(`连接成功：${baseHealth.value.app}（v${baseHealth.value.version}）`)
   } catch {
-    ElMessage.error('连接失败：请检查服务器地址与后端是否已启动')
+    setApiBase(previous)
+    apiBase.value = previous
+    ElMessage.error('连接失败：地址未保存，请检查服务器地址与后端是否已启动')
   } finally {
     testingBase.value = false
   }
@@ -103,6 +108,9 @@ const agent = reactive<AgentParams>({
   extract_max_tokens: 300,
   extract_input_chars: 800,
 })
+
+// 案例沉淀总开关：默认关，开启后店员可提交案例，仍需管理员逐条批准才入库
+const cases = reactive({ settle_enabled: false })
 
 const newPassword = ref('')
 const confirmPassword = ref('')
@@ -182,17 +190,24 @@ function fillForm(data: SuperadminConfig): void {
     ? '' : String(data.quota.global_daily_cny)
 
   Object.assign(agent, data.agent)
+  cases.settle_enabled = data.cases?.settle_enabled ?? false
 }
 
-onMounted(async () => {
+const loadError = ref('')
+
+async function reload(): Promise<void> {
+  loading.value = true
+  loadError.value = ''
   try {
     fillForm(await fetchSuperadminConfig())
   } catch (e) {
-    ElMessage.error(extractError(e))
+    loadError.value = extractError(e)
   } finally {
     loading.value = false
   }
-})
+}
+
+onMounted(reload)
 
 /** 留空 = null（不限制）；非法/负数返回 'invalid'。 */
 function parseQuota(value: string): number | null | 'invalid' {
@@ -287,6 +302,7 @@ async function save(): Promise<void> {
         global_daily_cny: budgetQuota,
       },
       agent: { ...agent },
+      cases: { settle_enabled: cases.settle_enabled },
     })
     Object.keys(newKeys).forEach((key) => { newKeys[key as keyof typeof newKeys] = '' })
     fillForm(await fetchSuperadminConfig())
@@ -381,7 +397,12 @@ function testText(result: SlotTestResult | null): string {
       title="此处修改的是服务器上的 config.json（含密钥唯一宿主）：保存即写盘并对后续请求生效，无需重启。host/port 等网络参数不在本页修改。"
     />
 
-    <template v-if="!loading">
+    <el-empty v-if="loadError" description="配置加载失败，页面无法渲染">
+      <p class="hmi-sub">{{ loadError }}</p>
+      <el-button type="primary" @click="reload">重试</el-button>
+    </el-empty>
+
+    <template v-else-if="!loading">
       <el-alert
         v-if="passwordSource !== 'config'"
         class="block"
@@ -424,8 +445,9 @@ function testText(result: SlotTestResult | null): string {
         </el-form>
         <div class="slot-actions">
           <el-button size="small" :loading="testing.main" @click="testSlot('main')">测试主 Key</el-button>
-          <el-button size="small" :loading="testing.aux" @click="testSlot('aux')">测试辅助 Key</el-button>
           <span class="test-result" :class="testResults.main?.ok ? 'ok' : 'fail'">{{ testText(testResults.main) }}</span>
+          <el-button size="small" :loading="testing.aux" @click="testSlot('aux')">测试辅助 Key</el-button>
+          <span class="test-result" :class="testResults.aux?.ok ? 'ok' : 'fail'">{{ testText(testResults.aux) }}</span>
         </div>
 
         <el-divider />
@@ -669,6 +691,20 @@ function testText(result: SlotTestResult | null): string {
           </el-form-item>
           <el-form-item label="全局每日预算（元）">
             <el-input v-model="quotaInputs.budget" placeholder="留空 = 不限制" class="w220" />
+          </el-form-item>
+        </el-form>
+      </el-card>
+
+      <el-card class="block">
+        <template #header>案例沉淀（默认关闭）</template>
+        <p class="desc">
+          关闭时店员不能提交案例，管理员也不能批准入库。开启后店员可从已完成工单提交案例，
+          但仍需管理员在「案例库」逐条批准，批准后才以 category=case 摄入知识库并进入检索范围。
+        </p>
+        <el-form label-width="220px" class="grid-form">
+          <el-form-item label="允许提交案例">
+            <el-switch v-model="cases.settle_enabled" />
+            <span class="hint">{{ cases.settle_enabled ? '已开启：提交后待管理员批准' : '已关闭：提交与批准均被拒绝' }}</span>
           </el-form-item>
         </el-form>
       </el-card>

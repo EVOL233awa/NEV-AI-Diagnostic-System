@@ -103,6 +103,38 @@ def admin_headers(client: TestClient) -> dict[str, str]:
 
 
 @pytest.fixture
+def case_settle_on():
+    """打开案例沉淀总开关（默认关，测试内显式开启），用例结束后恢复原值。"""
+    from backend.config import settings
+
+    previous = settings.raw.get("cases")
+    settings.raw["cases"] = {"settle_enabled": True}
+    try:
+        yield
+    finally:
+        if previous is None:
+            settings.raw.pop("cases", None)
+        else:
+            settings.raw["cases"] = previous
+
+
+@pytest.fixture
+def case_settle_on():
+    """打开案例沉淀总开关（默认关，测试内显式开启），用例结束后恢复原值。"""
+    from backend.config import settings
+
+    previous = settings.raw.get("cases")
+    settings.raw["cases"] = {"settle_enabled": True}
+    try:
+        yield
+    finally:
+        if previous is None:
+            settings.raw.pop("cases", None)
+        else:
+            settings.raw["cases"] = previous
+
+
+@pytest.fixture
 def db_session(client):
     """独立 DB 会话（每测试一个）；依赖 client 确保临时库已建表+种子。"""
     s = SessionLocal()

@@ -5,6 +5,7 @@ import asyncio
 import json
 import logging
 import uuid
+from datetime import datetime
 from typing import Annotated, AsyncIterator, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -33,8 +34,19 @@ class SendIn(BaseModel):
     content: str = Field(min_length=1, max_length=4000)
 
 
+class AnswerItem(BaseModel):
+    """ask_user 续答单项：id 对应 pending_questions 里的问题编号，value 是车主输入。
+
+    长度上限是成本边界：value 直接拼进模型 prompt 并落库，不限长会被用来放大
+    token 消耗与库体积（搜索/ASR 限额不覆盖这个入口）。
+    """
+
+    id: str = Field(max_length=64)
+    value: str = Field(default="", max_length=2000)
+
+
 class AnswerIn(BaseModel):
-    answers: list[dict] = Field(min_length=1)  # [{id, value}]
+    answers: list[AnswerItem] = Field(min_length=1, max_length=10)
 
 
 def _get_session(db: DbSession, session_id: int, user: CurrentUser) -> ChatSession:
@@ -106,8 +118,11 @@ def create_session(body: CreateSessionIn, user: CurrentUser, db: DbSession) -> d
         .where(OwnerVehicle.owner_id == user.id, OwnerVehicle.is_default.is_(True))
         .limit(1)
     ).scalar()
+    # channel 决定案例沉淀的隐私门槛：店员/管理员自建的店内诊断不含车主原文，
+    # 写死 owner 会让「店员自建诊断 → 沉淀案例」必然撞上已完成工单/车主授权校验
     session = ChatSession(
-        tenant_id=user.tenant_id, user_id=user.id, title=body.title, channel="owner",
+        tenant_id=user.tenant_id, user_id=user.id, title=body.title,
+        channel="owner" if user.role == "owner" else "staff",
         vehicle_id=default_vehicle_id,
     )
     db.add(session)
@@ -193,7 +208,7 @@ def list_messages(session_id: int, user: CurrentUser, db: DbSession) -> dict:
                     "role": "assistant",
                     "content": m.content,
                     # 车主/店员接口不暴露内部证据编号；管理员走 /api/admin/diagnosis
-                    "diag": public_diag(m.diag_json) if m.diag_json else None,
+                    "diag": public_diag(m.diag_json) if isinstance(m.diag_json, dict) else None,
                     "tools": list(pending_traces),
                 })
                 pending_traces.clear()
@@ -281,13 +296,15 @@ async def answer_questions(session_id: int, body: AnswerIn, user: CurrentUser, d
     if not pending:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "当前没有待回答的问题")
 
-    pending_ids = {p.get("id"): p for p in pending}
+    pending_ids = {p.get("id"): p for p in pending if isinstance(p, dict)}
+    if len({a.id for a in body.answers}) != len(body.answers):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "回答重复")
     lines = []
     for a in body.answers:
-        q = pending_ids.get(a.get("id"))
+        q = pending_ids.get(a.id)
         if q is None:
             continue
-        lines.append(f"- {q.get('question', a.get('id'))}：{a.get('value', '')}")
+        lines.append(f"- {q.get('question', a.id)}：{a.value}")
     if not lines:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "回答与问题不匹配")
     tool_text = "车主已补充回答：\n" + "\n".join(lines) + "\n请结合这些信息继续诊断。"
@@ -313,6 +330,8 @@ async def answer_questions(session_id: int, body: AnswerIn, user: CurrentUser, d
     session.pending_questions = None
     db.add(Message(tenant_id=session.tenant_id, session_id=session.id, role="tool",
                    content=tool_text, tool_call_id=tool_call_id))
+    # 续答也是新消息：updated_at 不刷新会让会话沉在列表底部
+    session.updated_at = datetime.now()
     db.commit()
 
     history = build_history(db, session)

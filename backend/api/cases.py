@@ -1,17 +1,21 @@
-"""门店案例回流（数据飞轮）。
+"""门店案例回流（数据飞轮）：店员提交 → 管理员批准 → 摄入知识库。
 
-技师确认诊断结论 → 沉淀为案例：cases 表存档 + 以 category="case" 摄入知识库，
-立即进入 kb_search 检索范围。
+- 总开关 config.cases.settle_enabled（默认关）：关闭时既不能提交也不能批准入库。
+- 提交只落 cases（status=pending），不碰知识库；管理员批准时才以 category="case" 摄入，
+  批准前案例对 kb_search 不可见——避免未审核的维修结论直接进全店共享检索范围。
+- 车主会话仍需「已完成工单 + 车主开放对话可见」才允许提交，防止绕过隐私开关。
 """
 from __future__ import annotations
 
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
 from backend.api.deps import DbSession, require_roles
+from backend.config import case_settle_enabled
 from backend.core.agent.runner import normalize_diag
 from backend.db.models import (
     Appointment,
@@ -31,10 +35,17 @@ router = APIRouter(prefix="/api/cases", tags=["cases"])
 # 诊断结论文本里的严重度前缀用中文动作词（车主/店员都不读英文等级；与前端 SEVERITY_LABEL 同口径）
 SEVERITY_ZH = {"red": "需尽快检修", "yellow": "建议到店检查", "green": "正常"}
 
+CASE_STATUSES = ("pending", "approved", "rejected")
+_SWITCH_OFF_DETAIL = "案例沉淀总开关未开启（系统参数配置 → 案例沉淀），暂不能提交或批准案例"
+
 
 class CreateCaseIn(BaseModel):
     session_id: int = Field(gt=0)
     repair_result: str = Field(default="", max_length=2000, description="维修/验证结果（可回填）")
+
+
+class ReviewIn(BaseModel):
+    note: str = Field(default="", max_length=500, description="审批意见（驳回时建议填写原因）")
 
 
 def _case_markdown(symptoms: str, diagnosis: str, repair: str, vehicle: str) -> str:
@@ -48,19 +59,36 @@ def _case_markdown(symptoms: str, diagnosis: str, repair: str, vehicle: str) -> 
     return "\n\n".join(parts)
 
 
+def _diagnosis_text(diag: dict) -> str:
+    return "\n".join(
+        [f"【{SEVERITY_ZH.get(diag.get('severity', '?'), diag.get('severity', '?'))}】{diag.get('summary', '')}"]
+        + [f"- {h.get('title', '')}" for h in diag.get("hypotheses", [])]
+        + [f"待确认：{c}" for c in diag.get("pending_checks", [])]
+    )
+
+
 @router.post("")
 def create_case(
     body: CreateCaseIn,
     db: DbSession,
     user: User = Depends(require_roles("staff", "admin")),
 ) -> dict:
+    """提交案例申请：只落 pending 记录，等管理员批准后才进知识库。"""
+    if not case_settle_enabled():
+        raise HTTPException(status.HTTP_403_FORBIDDEN, _SWITCH_OFF_DETAIL)
+
     session = db.get(ChatSession, body.session_id)
     if session is None or session.tenant_id != user.tenant_id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "会话不存在")
 
-    dup = db.execute(select(Case.id).where(Case.session_id == session.id).limit(1)).scalar()
+    # 被驳回的案例不占位，允许重新提交；其余状态一律视为已提交
+    dup = db.execute(
+        select(Case.id)
+        .where(Case.session_id == session.id, Case.status != "rejected")
+        .limit(1)
+    ).scalar()
     if dup:
-        raise HTTPException(status.HTTP_409_CONFLICT, "该会话已沉淀过案例")
+        raise HTTPException(status.HTTP_409_CONFLICT, "该会话已提交过案例")
 
     diag_msg = db.execute(
         select(Message)
@@ -68,7 +96,7 @@ def create_case(
         .order_by(Message.id.desc())
         .limit(1)
     ).scalar()
-    if diag_msg is None or not diag_msg.diag_json:
+    if diag_msg is None or not isinstance(diag_msg.diag_json, dict):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "会话还没有结构化诊断结论，无法沉淀")
     # 车主会话必须先有已完成工单且车主仍开放“对话可见”，否则案例沉淀会绕过隐私开关，
     # 把首条原文写进全店共享知识库。staff 自建的店内诊断会话不涉及车主原文，放行。
@@ -91,7 +119,7 @@ def create_case(
                 status.HTTP_403_FORBIDDEN,
                 "车主未授权店员查看对话原文，不能沉淀案例",
             )
-    diag = normalize_diag(diag_msg.diag_json)  # 旧行可能是字符串数组等未守契约形状，先归一
+    diag = normalize_diag(diag_msg.diag_json)
     first_user = db.execute(
         select(Message)
         .where(Message.session_id == session.id, Message.role == "user")
@@ -100,30 +128,78 @@ def create_case(
     ).scalar()
     symptoms = first_user.content if first_user else ""
 
-    notes = session.case_notes or {}
-    vehicle = str(notes.get("vehicle", "") or "")
-    diagnosis_text = "\n".join(
-        [f"【{SEVERITY_ZH.get(diag.get('severity', '?'), diag.get('severity', '?'))}】{diag.get('summary', '')}"]
-        + [f"- {h.get('title', '')}" for h in diag.get("hypotheses", [])]
-        + [f"待确认：{c}" for c in diag.get("pending_checks", [])]
+    case = Case(
+        tenant_id=session.tenant_id,
+        vehicle_id=session.vehicle_id,
+        session_id=session.id,
+        title=diag.get("summary", session.title)[:256],
+        symptoms=symptoms,
+        diagnosis=_diagnosis_text(diag),
+        repair_result=body.repair_result,
+        confirmed_by=user.id,
+        status="pending",
     )
+    db.add(case)
+    try:
+        db.flush()
+        db.add(
+            AuditLog(
+                tenant_id=session.tenant_id,
+                user_id=user.id,
+                action="case_submit",
+                detail={"case_id": case.id, "session_id": session.id},
+                ip="",
+            )
+        )
+        db.commit()
+    except IntegrityError as exc:
+        # 并发提交：部分唯一索引 ix_cases_session_active 兜底（应用层 check 有竞态窗口）
+        db.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, "该会话已提交过案例") from exc
+    return {"id": case.id, "status": case.status, "created_at": case.created_at.isoformat()}
 
-    case_title = diag.get("summary", session.title)[:256]
-    note = f"会话 #{session.id} 技师确认沉淀"
 
-    # 先入库知识库，再落 Case：嵌入失败时 ingest 会把文档标 failed 并抛错，
-    # 此时 Case 尚未写库，修好嵌入服务后可重试，不会被“已沉淀”409 卡死。
+def _get_case(db: DbSession, case_id: int, user: User) -> Case:
+    case = db.get(Case, case_id)
+    if case is None or case.tenant_id != user.tenant_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "案例不存在")
+    return case
+
+
+@router.post("/{case_id}/approve")
+def approve_case(
+    case_id: int,
+    body: ReviewIn,
+    db: DbSession,
+    user: User = Depends(require_roles("admin")),
+) -> dict:
+    """管理员批准：此刻才把案例摄入知识库（category=case），进入检索范围。"""
+    if not case_settle_enabled():
+        raise HTTPException(status.HTTP_403_FORBIDDEN, _SWITCH_OFF_DETAIL)
+
+    case = _get_case(db, case_id, user)
+    if case.status == "approved":
+        raise HTTPException(status.HTTP_409_CONFLICT, "该案例已批准入库")
+    if case.status == "rejected":
+        raise HTTPException(status.HTTP_409_CONFLICT, "该案例已驳回，需重新提交后才能批准")
+
+    vehicle = db.get(VehicleProfile, case.vehicle_id) if case.vehicle_id else None
+    vehicle_text = " ".join(
+        part for part in ((vehicle.brand, vehicle.model_name, vehicle.model_year) if vehicle else ()) if part
+    )
+    note = f"案例 #{case.id} 管理员批准沉淀"
+    # 嵌入失败时 ingest 会把文档标 failed 并抛错：案例保持 pending，修好嵌入服务后可重试，
+    # 不会被“已沉淀”卡死；顺手清掉本次失败文档，避免重试堆积。
     try:
         doc, chunks = ingest.ingest_document(
             db,
-            title=f"案例：{case_title}"[:256],
+            title=f"案例：{case.title}"[:256],
             category="case",
             source_note=note,
-            markdown_text=_case_markdown(symptoms, diagnosis_text, body.repair_result, vehicle),
+            markdown_text=_case_markdown(case.symptoms, case.diagnosis, case.repair_result, vehicle_text),
             min_chunk_chars=1,
         )
     except EmbedderUnavailable as exc:
-        # 清掉本次失败文档，避免重试堆积 failed 文档
         stale_docs = db.execute(
             select(KbDocument).where(
                 KbDocument.source_note == note,
@@ -132,49 +208,79 @@ def create_case(
         ).scalars().all()
         for stale in stale_docs:
             ingest.delete_document(db, stale.id)
+        db.commit()
         raise HTTPException(
             status.HTTP_503_SERVICE_UNAVAILABLE,
             "知识库向量化暂不可用，请稍后重试",
         ) from exc
 
-    case = Case(
-        tenant_id=session.tenant_id,
-        vehicle_id=session.vehicle_id,
-        session_id=session.id,
-        title=case_title,
-        symptoms=symptoms,
-        diagnosis=diagnosis_text,
-        repair_result=body.repair_result,
-        confirmed_by=user.id,
-    )
-    db.add(case)
-    db.flush()
-
+    case.status = "approved"
+    case.kb_document_id = doc.id
+    case.reviewed_by = user.id
+    case.reviewed_at = datetime.now()
+    case.review_note = body.note or None
     db.add(
         AuditLog(
-            tenant_id=session.tenant_id,
+            tenant_id=case.tenant_id,
             user_id=user.id,
-            action="case_create",
-            detail={"case_id": case.id, "session_id": session.id, "kb_document_id": doc.id},
+            action="case_approve",
+            detail={"case_id": case.id, "kb_document_id": doc.id},
             ip="",
         )
     )
     db.commit()
-    return {"id": case.id, "kb_document_id": doc.id, "chunks": len(chunks), "created_at": case.created_at.isoformat()}
+    return {
+        "id": case.id,
+        "status": case.status,
+        "kb_document_id": doc.id,
+        "chunks": len(chunks),
+    }
+
+
+@router.post("/{case_id}/reject")
+def reject_case(
+    case_id: int,
+    body: ReviewIn,
+    db: DbSession,
+    user: User = Depends(require_roles("admin")),
+) -> dict:
+    """管理员驳回：案例不入库，会话释放出来可重新提交。"""
+    case = _get_case(db, case_id, user)
+    if case.status != "pending":
+        raise HTTPException(status.HTTP_409_CONFLICT, "只有待批准的案例可以驳回")
+    case.status = "rejected"
+    case.reviewed_by = user.id
+    case.reviewed_at = datetime.now()
+    case.review_note = body.note or None
+    db.add(
+        AuditLog(
+            tenant_id=case.tenant_id,
+            user_id=user.id,
+            action="case_reject",
+            detail={"case_id": case.id},
+            ip="",
+        )
+    )
+    db.commit()
+    return {"id": case.id, "status": case.status}
 
 
 @router.get("")
 def list_cases(
     db: DbSession,
     user: User = Depends(require_roles("staff", "admin")),
+    status_filter: str | None = Query(default=None, alias="status"),
 ) -> dict:
-    rows = db.execute(
+    if status_filter is not None and status_filter not in CASE_STATUSES:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "案例状态不合法")
+    query = (
         select(Case, VehicleProfile)
         .outerjoin(VehicleProfile, Case.vehicle_id == VehicleProfile.id)
         .where(Case.tenant_id == user.tenant_id)
-        .order_by(Case.created_at.desc())
-        .limit(100)
-    ).all()
+    )
+    if status_filter:
+        query = query.where(Case.status == status_filter)
+    rows = db.execute(query.order_by(Case.created_at.desc()).limit(200)).all()
     return {
         "cases": [
             {
@@ -186,6 +292,11 @@ def list_cases(
                 "diagnosis": c.diagnosis,
                 "repair_result": c.repair_result,
                 "confirmed_by": c.confirmed_by,
+                "status": c.status,
+                "kb_document_id": c.kb_document_id,
+                "reviewed_by": c.reviewed_by,
+                "reviewed_at": c.reviewed_at.isoformat() if isinstance(c.reviewed_at, datetime) else None,
+                "review_note": c.review_note,
                 "created_at": c.created_at.isoformat() if isinstance(c.created_at, datetime) else None,
                 "vehicle": " ".join(
                     part for part in ((v.brand if v else ""), (v.model_name if v else "")) if part

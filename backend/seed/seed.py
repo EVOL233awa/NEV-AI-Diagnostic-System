@@ -132,6 +132,16 @@ def _sync_superadmin_password(password: str, source: str, *, audit_action: str) 
     _store_superadmin_password(password, source)
 
 
+def _superadmin_db_matches(password: str) -> bool:
+    """DB 里的 superadmin 账号存在、未禁用且哈希与给定密码一致。"""
+    db = SessionLocal()
+    try:
+        user = db.query(User).filter(User.username == SUPERADMIN_USERNAME).first()
+        return user is not None and not user.disabled and verify_password(password, user.password_hash)
+    finally:
+        db.close()
+
+
 def apply_superadmin_password(env_password: str | None = None) -> tuple[str, str]:
     """按优先级解析 superadmin 密码并同步落库：env > config > 一次性生成。"""
     if env_password is None:
@@ -151,6 +161,10 @@ def apply_superadmin_password(env_password: str | None = None) -> tuple[str, str
         if source not in ("config", "generated"):
             _store_superadmin_password(stored, "config")
             source = "config"
+        # config 是文档声明的密码来源之一，DB 哈希/账号必须与之一致：否则全新库或恢复的
+        # 旧库用配置密码登不进去，--reset-superadmin 也修不好（它复用本函数）
+        if not _superadmin_db_matches(stored):
+            _sync_superadmin_password(stored, source, audit_action="superadmin_password_config_sync")
         return stored, source
 
     password = generate_superadmin_password()

@@ -207,8 +207,8 @@ async function settleCase(a: AppointmentInfo): Promise<void> {
     return
   }
   try {
-    const res = await createCase(a.session_id, a.repair_result)
-    ElMessage.success(`案例已沉淀入库（${res.chunks} 个知识块）`)
+    await createCase(a.session_id, a.repair_result)
+    ElMessage.success('案例已提交，待管理员批准后入库知识库')
   } catch (e) {
     ElMessage.error(extractError(e))
   }
@@ -347,7 +347,7 @@ onMounted(refresh)
           <h3>维修结果</h3>
           <p>{{ detail.repair_result || '未填写' }}</p>
           <div class="actions">
-            <el-button v-if="detail.session_id" @click="settleCase(detail)">沉淀为案例</el-button>
+            <el-button v-if="detail.session_id" @click="settleCase(detail)">提交案例待批</el-button>
             <el-button type="primary" plain @click="router.push(`/report/appointment/${detail.id}`)">查看 / 打印报告</el-button>
           </div>
         </section>

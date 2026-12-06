@@ -24,7 +24,9 @@ from backend.config import (
     AGENT_DEFAULTS,
     AGENT_PARAM_RANGES,
     APP_VERSION,
+    CONFIG_WRITE_LOCK,
     RERANK_PARAM_RANGES,
+    case_settle_enabled,
     save_raw,
     settings,
 )
@@ -155,12 +157,19 @@ class AgentIn(BaseModel):
     extract_input_chars: int | None = None
 
 
+class CasesIn(BaseModel):
+    """案例沉淀开关（cases 节）。None = 不修改。"""
+
+    settle_enabled: bool | None = None
+
+
 class ConfigIn(BaseModel):
     providers: ProvidersIn | None = None
     search: SearchIn | None = None
     asr: AsrIn | None = None
     quota: QuotaIn | None = None
     agent: AgentIn | None = None
+    cases: CasesIn | None = None
 
 
 class TestIn(BaseModel):
@@ -281,6 +290,15 @@ def _agent_view() -> dict[str, Any]:
     return {key: configured.get(key, default) for key, default in AGENT_DEFAULTS.items()}
 
 
+def _apply_cases(body: CasesIn) -> list[str]:
+    if body.settle_enabled is None:
+        return []
+    section = dict(settings.cases)
+    section["settle_enabled"] = bool(body.settle_enabled)
+    settings.raw["cases"] = section
+    return ["cases.settle_enabled"]
+
+
 @router.get("/config")
 def get_config(user: User = Depends(require_roles("superadmin"))) -> dict:
     return {
@@ -289,6 +307,7 @@ def get_config(user: User = Depends(require_roles("superadmin"))) -> dict:
         "asr": _asr_view(),
         "quota": _quota_view(),
         "agent": _agent_view(),
+        "cases": {"settle_enabled": case_settle_enabled()},
         "superadmin": {
             "password_source": _password_source(),
             "password_set": bool(settings.superadmin.get("password")),
@@ -524,26 +543,30 @@ def _apply_agent(body: AgentIn) -> list[str]:
 def update_config(body: ConfigIn, db: DbSession, user: User = Depends(require_roles("superadmin"))) -> dict:
     # 逐字段 apply 会直接改热生效的 settings.raw；任一后续校验/落盘失败必须整体回滚，
     # 否则运行态与磁盘不一致（请求已 400，但前面字段已生效）。
-    snapshot = deepcopy(settings.raw)
-    touched: list[str] = []
-    try:
-        if body.providers is not None:
-            touched += _apply_providers(body.providers)
-        if body.search is not None:
-            touched += _apply_search(body.search)
-        if body.asr is not None:
-            touched += _apply_asr(body.asr)
-        if body.quota is not None:
-            touched += _apply_quota(body.quota)
-        if body.agent is not None:
-            touched += _apply_agent(body.agent)
-        if not touched:
-            raise HTTPException(status.HTTP_400_BAD_REQUEST, "没有需要保存的变更")
-        save_raw(settings.raw)
-    except BaseException:
-        settings.raw.clear()
-        settings.raw.update(snapshot)
-        raise
+    # 整段持锁：并发 PUT 否则各自基于同一份 raw 改写，后写者覆盖先写者已落盘的变更。
+    with CONFIG_WRITE_LOCK:
+        snapshot = deepcopy(settings.raw)
+        touched: list[str] = []
+        try:
+            if body.providers is not None:
+                touched += _apply_providers(body.providers)
+            if body.search is not None:
+                touched += _apply_search(body.search)
+            if body.asr is not None:
+                touched += _apply_asr(body.asr)
+            if body.quota is not None:
+                touched += _apply_quota(body.quota)
+            if body.agent is not None:
+                touched += _apply_agent(body.agent)
+            if body.cases is not None:
+                touched += _apply_cases(body.cases)
+            if not touched:
+                raise HTTPException(status.HTTP_400_BAD_REQUEST, "没有需要保存的变更")
+            save_raw(settings.raw)
+        except BaseException:
+            settings.raw.clear()
+            settings.raw.update(snapshot)
+            raise
     db.add(AuditLog(
         tenant_id=user.tenant_id, user_id=user.id, action="superadmin_config_update",
         # 只记键名不记值：审计可追溯改了什么，但不把密钥/参数值写进日志
@@ -557,17 +580,18 @@ def update_config(body: ConfigIn, db: DbSession, user: User = Depends(require_ro
 def update_password(body: PasswordIn, db: DbSession, user: User = Depends(require_roles("superadmin"))) -> dict:
     """修改 superadmin 固定密码：同步 DB 哈希与 config 明文，并写审计。"""
     ensure_password_strength(body.new_password, SUPERADMIN_USERNAME)
-    snapshot = deepcopy(settings.raw)
-    user.password_hash = hash_password(body.new_password)
-    section = settings.raw.setdefault("superadmin", {})
-    section["password"] = body.new_password
-    section["password_source"] = "config"
-    try:
-        save_raw(settings.raw)
-    except BaseException:
-        settings.raw.clear()
-        settings.raw.update(snapshot)
-        raise
+    with CONFIG_WRITE_LOCK:
+        snapshot = deepcopy(settings.raw)
+        user.password_hash = hash_password(body.new_password)
+        section = settings.raw.setdefault("superadmin", {})
+        section["password"] = body.new_password
+        section["password_source"] = "config"
+        try:
+            save_raw(settings.raw)
+        except BaseException:
+            settings.raw.clear()
+            settings.raw.update(snapshot)
+            raise
     db.add(AuditLog(
         tenant_id=user.tenant_id, user_id=user.id,
         action="superadmin_password_set", detail={},

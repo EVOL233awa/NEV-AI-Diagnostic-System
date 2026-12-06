@@ -200,7 +200,11 @@ class KbChunk(Base):
 
 
 class Case(Base):
-    """门店沉淀案例（数据飞轮回流知识库检索范围）。"""
+    """门店沉淀案例（数据飞轮回流知识库检索范围）。
+
+    status：pending（店员已提交，待管理员批准）/ approved（已摄入知识库）/ rejected（驳回）。
+    只有 approved 的案例有 kb_document_id；pending 不进检索范围。
+    """
 
     __tablename__ = "cases"
 
@@ -213,6 +217,11 @@ class Case(Base):
     diagnosis: Mapped[str] = mapped_column(Text, default="")
     repair_result: Mapped[str] = mapped_column(Text, default="")
     confirmed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    status: Mapped[str] = mapped_column(String(16), default="pending")  # pending / approved / rejected
+    kb_document_id: Mapped[int | None] = mapped_column(ForeignKey("kb_documents.id"), nullable=True)
+    reviewed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    review_note: Mapped[str | None] = mapped_column(String(500), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
 
 

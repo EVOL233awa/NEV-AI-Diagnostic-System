@@ -165,7 +165,7 @@ def _make_diag_session(db, owner: User, *, with_appointment: bool = True) -> Cha
     return session
 
 
-def test_case_create_full_flow(client, staff_headers, db_session, monkeypatch) -> None:
+def test_case_create_full_flow(client, staff_headers, admin_headers, db_session, monkeypatch, case_settle_on) -> None:
     monkeypatch.setattr(ingest, "Embedder", _FakeEmbedder)
     owner = db_session.query(User).filter_by(username="user001").first()
     session = _make_diag_session(db_session, owner)
@@ -178,36 +178,50 @@ def test_case_create_full_flow(client, staff_headers, db_session, monkeypatch) -
     assert r.status_code == 400
     assert client.post("/api/cases", headers=staff_headers, json={"session_id": 999999}).status_code == 404
 
-    # 正常沉淀 → 200，且数据飞轮命中
+    # 提交 → pending：只落 cases，未批准前不得进入检索范围
+    repair = "更换充电桩后恢复正常（流程用例）"
     r = client.post(
         "/api/cases", headers=staff_headers,
-        json={"session_id": session.id, "repair_result": "更换充电桩后恢复正常"},
+        json={"session_id": session.id, "repair_result": repair},
     )
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body["chunks"] >= 1
-    case_id, doc_id = body["id"], body["kb_document_id"]
+    assert body["status"] == "pending"
+    case_id = body["id"]
+    assert not bm25_hits(db_session, repair), "未批准前案例不得进入检索范围"
 
-    # 重复沉淀 → 409
+    # 重复提交 → 409
     assert client.post(
         "/api/cases", headers=staff_headers, json={"session_id": session.id, "repair_result": "x"}
     ).status_code == 409
+
+    # 店员不能批准
+    assert client.post(f"/api/cases/{case_id}/approve", headers=staff_headers, json={}).status_code == 403
+
+    # 管理员批准 → 此刻才摄入知识库
+    r = client.post(f"/api/cases/{case_id}/approve", headers=admin_headers, json={"note": "结论清晰"})
+    assert r.status_code == 200, r.text
+    approved = r.json()
+    assert approved["status"] == "approved" and approved["chunks"] >= 1
+    doc_id = approved["kb_document_id"]
+    assert client.post(f"/api/cases/{case_id}/approve", headers=admin_headers, json={}).status_code == 409
 
     case = db_session.get(Case, case_id)
     assert case is not None
     staff = db_session.query(User).filter_by(username="staff001").first()
     assert case.confirmed_by == staff.id
+    assert case.status == "approved" and case.kb_document_id == doc_id
     assert "充电" in case.diagnosis
-    assert case.repair_result == "更换充电桩后恢复正常"
+    assert case.repair_result == repair
 
     # 案例文档以 category=case 入库并进入 BM25 检索范围
-    hits = bm25_hits(db_session, "更换充电桩后恢复正常")
-    assert hits, "案例内容应可被 kb_search 检索命中"
+    assert bm25_hits(db_session, repair), "批准后案例内容应可被 kb_search 检索命中"
 
     # 列表可见 + 审计落账
     lst = client.get("/api/cases", headers=staff_headers).json()["cases"]
-    assert any(c["id"] == case_id for c in lst)
-    assert db_session.query(AuditLog).filter_by(action="case_create").count() >= 1
+    assert any(c["id"] == case_id and c["status"] == "approved" for c in lst)
+    assert db_session.query(AuditLog).filter_by(action="case_submit").count() >= 1
+    assert db_session.query(AuditLog).filter_by(action="case_approve").count() >= 1
 
     # 清理：删掉案例文档，避免污染同进程后续检索断言
     from backend.rag.ingest import delete_document
@@ -215,7 +229,7 @@ def test_case_create_full_flow(client, staff_headers, db_session, monkeypatch) -
 
 
 def test_case_requires_completed_appointment_and_owner_consent(
-    client, staff_headers, db_session, monkeypatch
+    client, staff_headers, admin_headers, db_session, monkeypatch, case_settle_on
 ) -> None:
     """案例沉淀不得绕过车主隐私开关：车主会话需已完成工单 + 允许店员看对话。"""
     monkeypatch.setattr(ingest, "Embedder", _FakeEmbedder)
@@ -239,12 +253,14 @@ def test_case_requires_completed_appointment_and_owner_consent(
     db_session.commit()
     r = client.post("/api/cases", headers=staff_headers, json={"session_id": session.id})
     assert r.status_code == 200, r.text
+    r = client.post(f"/api/cases/{r.json()['id']}/approve", headers=admin_headers, json={})
+    assert r.status_code == 200, r.text
     from backend.rag.ingest import delete_document
     delete_document(db_session, r.json()["kb_document_id"])
 
 
 def test_staff_channel_case_does_not_require_owner_appointment(
-    client, staff_headers, db_session, monkeypatch
+    client, staff_headers, admin_headers, db_session, monkeypatch, case_settle_on
 ) -> None:
     """店员自建店内诊断会话不含车主对话，按原有流程可沉淀。"""
     monkeypatch.setattr(ingest, "Embedder", _FakeEmbedder)
@@ -259,8 +275,50 @@ def test_staff_channel_case_does_not_require_owner_appointment(
     db_session.commit()
     r = client.post("/api/cases", headers=staff_headers, json={"session_id": session.id})
     assert r.status_code == 200, r.text
+    assert r.json()["status"] == "pending"
+    r = client.post(f"/api/cases/{r.json()['id']}/approve", headers=admin_headers, json={})
+    assert r.status_code == 200, r.text
     from backend.rag.ingest import delete_document
     delete_document(db_session, r.json()["kb_document_id"])
+
+
+def test_case_settle_switch_off_blocks_submit_and_approve(
+    client, staff_headers, admin_headers, db_session, monkeypatch
+) -> None:
+    """总开关默认关：提交与批准都被拒。"""
+    monkeypatch.setattr(ingest, "Embedder", _FakeEmbedder)
+    owner = db_session.query(User).filter_by(username="user001").first()
+    session = _make_diag_session(db_session, owner)
+    r = client.post("/api/cases", headers=staff_headers, json={"session_id": session.id})
+    assert r.status_code == 403 and "开关" in r.json()["detail"]
+    assert client.post("/api/cases/1/approve", headers=admin_headers, json={}).status_code == 403
+
+
+def test_case_reject_frees_session_for_resubmit(
+    client, staff_headers, admin_headers, db_session, monkeypatch, case_settle_on
+) -> None:
+    monkeypatch.setattr(ingest, "Embedder", _FakeEmbedder)
+    owner = db_session.query(User).filter_by(username="user001").first()
+    session = _make_diag_session(db_session, owner)
+    first = client.post("/api/cases", headers=staff_headers, json={"session_id": session.id}).json()["id"]
+
+    r = client.post(f"/api/cases/{first}/reject", headers=admin_headers, json={"note": "症状描述不足"})
+    assert r.status_code == 200 and r.json()["status"] == "rejected"
+    # 已驳回的案例不能直接批准
+    assert client.post(f"/api/cases/{first}/approve", headers=admin_headers, json={}).status_code == 409
+
+    # 驳回后不占位：可重新提交，且同一会话仍只允许一条未驳回案例
+    second = client.post("/api/cases", headers=staff_headers, json={"session_id": session.id})
+    assert second.status_code == 200 and second.json()["id"] != first
+    assert client.post("/api/cases", headers=staff_headers, json={"session_id": session.id}).status_code == 409
+
+
+def test_staff_created_session_uses_staff_channel(client, owner_headers, staff_headers, db_session) -> None:
+    """channel 决定案例沉淀的隐私门槛：店员自建会话不能被当成车主会话。"""
+    owner_sid = client.post("/api/chat/sessions", headers=owner_headers, json={"title": "车主自建"}).json()["id"]
+    staff_sid = client.post("/api/chat/sessions", headers=staff_headers, json={"title": "店员自建"}).json()["id"]
+    assert db_session.get(ChatSession, owner_sid).channel == "owner"
+    assert db_session.get(ChatSession, staff_sid).channel == "staff"
 
 
 def bm25_hits(db, query: str) -> list[tuple[int, float]]:
