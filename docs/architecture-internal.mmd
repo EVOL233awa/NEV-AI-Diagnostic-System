@@ -1,0 +1,26 @@
+flowchart TB
+    subgraph client["浏览器 · PWA"]
+        CH["`**诊断对话**<br/>SSE · 追问卡片 · 录音`"]
+    end
+
+    subgraph server["FastAPI 单进程 :8600"]
+        GW["`**API 网关**<br/>JWT 鉴权 · 审计 · 限额`"]
+        AG["`**Agent 循环**<br/>工具调用 · 阶段机 · 证据链`"]
+        TL["`**工具注册表**<br/>6 个工具`"]
+        RT["`**检索引擎**<br/>向量召回 · 重排 · BM25`"]
+        CX["`**上下文工程**<br/>压缩双阀门 · 状态卡注入`"]
+        DB[("`**SQLite**<br/>业务表 · 向量 · BM25 源`")]
+    end
+
+    CH --> GW
+    GW --> AG
+    AG --> TL
+    AG --> CX
+    TL --> RT
+    RT --> DB
+    AG --> DB
+
+    classDef node fill:#252b33,stroke:#4b5563,color:#e6e6e6
+    class CH,GW,AG,TL,RT,CX,DB node
+    style client fill:#16283f,stroke:#3b82c4,color:#8ab6e8
+    style server fill:#122b1e,stroke:#2e8b57,color:#7dc79a
