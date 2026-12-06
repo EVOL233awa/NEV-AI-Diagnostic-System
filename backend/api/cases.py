@@ -1,6 +1,7 @@
 """门店案例回流（数据飞轮）：店员提交 → 管理员批准 → 摄入知识库。
 
-- 总开关 config.cases.settle_enabled（默认关）：关闭时既不能提交也不能批准入库。
+- 总开关 config.cases.settle_enabled（默认关）：关闭时既不能提交也不能批准入库；
+  由管理员在「案例审批」页开关，superadmin 不经手。
 - 提交只落 cases（status=pending），不碰知识库；管理员批准时才以 category="case" 摄入，
   批准前案例对 kb_search 不可见——避免未审核的维修结论直接进全店共享检索范围。
 - 车主会话仍需「已完成工单 + 车主开放对话可见」才允许提交，防止绕过隐私开关。
@@ -15,7 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from backend.api.deps import DbSession, require_roles
-from backend.config import case_settle_enabled
+from backend.config import CONFIG_WRITE_LOCK, case_settle_enabled, save_raw, settings
 from backend.core.agent.runner import normalize_diag
 from backend.db.models import (
     Appointment,
@@ -36,7 +37,7 @@ router = APIRouter(prefix="/api/cases", tags=["cases"])
 SEVERITY_ZH = {"red": "需尽快检修", "yellow": "建议到店检查", "green": "正常"}
 
 CASE_STATUSES = ("pending", "approved", "rejected")
-_SWITCH_OFF_DETAIL = "案例沉淀总开关未开启（系统参数配置 → 案例沉淀），暂不能提交或批准案例"
+_SWITCH_OFF_DETAIL = "案例沉淀总开关未开启（管理员可在「案例审批」页右上角开启），暂不能提交或批准案例"
 
 
 class CreateCaseIn(BaseModel):
@@ -46,6 +47,36 @@ class CreateCaseIn(BaseModel):
 
 class ReviewIn(BaseModel):
     note: str = Field(default="", max_length=500, description="审批意见（驳回时建议填写原因）")
+
+
+class SettleSwitchIn(BaseModel):
+    settle_enabled: bool
+
+
+@router.get("/settle")
+def get_settle_switch(user: User = Depends(require_roles("admin"))) -> dict:
+    """案例沉淀总开关当前值：管理员在案例审批页读取。"""
+    return {"settle_enabled": case_settle_enabled()}
+
+
+@router.put("/settle")
+def set_settle_switch(
+    body: SettleSwitchIn,
+    db: DbSession,
+    user: User = Depends(require_roles("admin")),
+) -> dict:
+    """管理员开关案例沉淀：落盘 config.json 并热生效（case_settle_enabled 每次调用实时读）。"""
+    with CONFIG_WRITE_LOCK:
+        section = dict(settings.cases)
+        section["settle_enabled"] = body.settle_enabled
+        settings.raw["cases"] = section
+        save_raw(settings.raw)
+    db.add(AuditLog(
+        tenant_id=user.tenant_id, user_id=user.id, action="case_settle_switch_update",
+        detail={"enabled": body.settle_enabled},
+    ))
+    db.commit()
+    return {"ok": True, "settle_enabled": body.settle_enabled}
 
 
 def _case_markdown(symptoms: str, diagnosis: str, repair: str, vehicle: str) -> str:

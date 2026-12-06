@@ -130,6 +130,17 @@ class TestAccessControl:
 
 
 class TestConfigApi:
+    def test_cases_switch_not_in_superadmin_config(self, client, superadmin_headers):
+        """案例沉淀开关归管理员：superadmin 配置不再暴露，PUT 也不再接受。"""
+        cfg = client.get("/api/superadmin/config", headers=superadmin_headers).json()
+        assert "cases" not in cfg
+        r = client.put(
+            "/api/superadmin/config",
+            headers=superadmin_headers,
+            json={"cases": {"settle_enabled": True}},
+        )
+        assert r.status_code == 400
+
     def test_get_masks_keys(self, client, superadmin_headers):
         known_key = "sk-test-abcdef1234567890"
         r = client.put(

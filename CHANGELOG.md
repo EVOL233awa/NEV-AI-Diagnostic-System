@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **案例审批**：店员提交的案例进入待批准状态，管理员批准后才写入知识库；被驳回的会话可重新提交。
-- **案例沉淀开关**：superadmin 配置新增 `cases.settle_enabled`，默认关闭；关闭时提交与批准均被拒绝。
+- **案例沉淀开关**：管理员在「案例审批」页开关 `cases.settle_enabled`，默认关闭；关闭时提交与批准均被拒绝。
 - **案例审批页**：管理端新增「案例审批」入口，可按入库状态筛选并批准或驳回。
 
 ### Changed

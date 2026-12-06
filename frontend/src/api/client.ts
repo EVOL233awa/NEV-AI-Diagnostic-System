@@ -525,6 +525,17 @@ export async function rejectCase(caseId: number, note = ''): Promise<{ id: numbe
   return data
 }
 
+/** 案例沉淀总开关（管理员）：关闭时店员提交与管理员批准都被拒绝 */
+export async function fetchCaseSettleSwitch(): Promise<boolean> {
+  const { data } = await http.get<{ settle_enabled: boolean }>('/api/cases/settle')
+  return data.settle_enabled
+}
+
+export async function updateCaseSettleSwitch(enabled: boolean): Promise<boolean> {
+  const { data } = await http.put<{ ok: boolean; settle_enabled: boolean }>('/api/cases/settle', { settle_enabled: enabled })
+  return data.settle_enabled
+}
+
 /* ---------------- superadmin 调试后台：供应商与 Agent 运行参数在线配置 ---------------- */
 
 /** 槽位视图：key 只回掩码，前端永远拿不到明文 */
@@ -646,7 +657,6 @@ export interface SuperadminConfig {
   asr: AsrConfigView
   quota: QuotaView
   agent: AgentParams
-  cases: { settle_enabled: boolean }
   superadmin: { password_source: PasswordSource; password_set: boolean }
   server: { host: string; port: number; version: string; restart_required_keys: string[] }
 }
@@ -695,7 +705,6 @@ export interface SuperadminConfigPayload {
   }
   quota?: Partial<QuotaView>
   agent?: Partial<AgentParams>
-  cases?: { settle_enabled?: boolean }
 }
 
 export interface SlotTestResult {

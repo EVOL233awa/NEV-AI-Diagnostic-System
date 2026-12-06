@@ -41,7 +41,7 @@
 17 条路由共用应用外壳、侧栏、顶栏与移动底栏，360–1440 五档宽度适配；深色座舱风、打印浅色主题、跟随系统/浅色/深色三档主题；PWA 可添加到主屏幕，保留键盘焦点与 44px 触控目标。
 
 **管理与运维**
-管理员端提供诊断质控、知识库管理与检索测试台、案例审批、成员角色、统计看板与审计日志。superadmin 后台在线配置主模型（含 aux key）、嵌入、重排、联网搜索、ASR、限额、案例沉淀开关与 Agent 参数，保存即热生效，Key 单向掩码。搜索与 ASR 调用记录次数、时长与人民币成本估算，可按用户或全局设置每日限额，默认不限制。
+管理员端提供诊断质控、知识库管理与检索测试台、案例审批（含案例沉淀总开关）、成员角色、统计看板与审计日志。superadmin 后台在线配置主模型（含 aux key）、嵌入、重排、联网搜索、ASR、限额与 Agent 参数，保存即热生效，Key 单向掩码。搜索与 ASR 调用记录次数、时长与人民币成本估算，可按用户或全局设置每日限额，默认不限制。
 
 **安全与隐私**
 JWT 四角色接口级鉴权（owner / staff / admin / superadmin）、PBKDF2-SHA256 密码哈希、登录失败限速、CSP 与安全响应头、上传体积与类型限制。诊断摘要卡始终对店员可见；对话原文只在车主开启「工作人员可见我的对话记录」后可见，未授权时 API 层脱敏并写审计；诊断质控在未授权时只返回诊断结论与证据链，会话标题、案件记录与车牌/VIN 一律掩码。
@@ -107,7 +107,7 @@ backend/
   rag/                   向量检索、BM25、重排、分块入库、评测闸门
   seed/                  演示账号、演示车辆、内置知识库
 frontend/                Vue 3 + TypeScript + Vite + Element Plus（17 路由）
-tests/                   pytest 回归（244 例）
+tests/                   pytest 回归（246 例）
 docs/                    技术架构、操作指南、截图
 data/                    运行时生成：config.json / data.db / logs/（不入库）
 ```
@@ -160,7 +160,7 @@ python main.py                       # http://127.0.0.1:8600
 | `asr.provider` | 语音识别供应商：`deepseek` / `openai` | `deepseek` |
 | `asr.max_seconds` / `asr.max_bytes` | 单次录音时长与体积上限 | `120` / `8388608` |
 | `quota.*` | 每用户每日 ASR 秒数、搜索次数、全局每日预算（人民币元） | `null`（不限制） |
-| `cases.settle_enabled` | 是否允许提交与批准案例沉淀 | `false` |
+| `cases.settle_enabled` | 是否允许提交与批准案例沉淀（由管理员在案例审批页开关） | `false` |
 | `cors_origins` | 跨源白名单 | 本机与演示域名 |
 | `security.jwt_secret` | JWT 签名密钥 | 首次启动自动生成 |
 | `superadmin.password` | superadmin 密码 | 首次启动随机生成 |
@@ -199,7 +199,7 @@ superadmin 首次启动生成 20 位随机密码；来源为 `generated` 时每�
 
 ```bash
 python -m pip install -r requirements-dev.txt
-python -m pytest tests/            # 244 passed，全离线临时库，不触碰真实 data/
+python -m pytest tests/            # 246 passed，全离线临时库，不触碰真实 data/
 cd frontend && npm run typecheck && npm run test && npm run build
 ```
 

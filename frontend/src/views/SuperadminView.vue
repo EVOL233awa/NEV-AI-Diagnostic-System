@@ -109,9 +109,6 @@ const agent = reactive<AgentParams>({
   extract_input_chars: 800,
 })
 
-// 案例沉淀总开关：默认关，开启后店员可提交案例，仍需管理员逐条批准才入库
-const cases = reactive({ settle_enabled: false })
-
 const newPassword = ref('')
 const confirmPassword = ref('')
 const passwordSaving = ref(false)
@@ -190,7 +187,6 @@ function fillForm(data: SuperadminConfig): void {
     ? '' : String(data.quota.global_daily_cny)
 
   Object.assign(agent, data.agent)
-  cases.settle_enabled = data.cases?.settle_enabled ?? false
 }
 
 const loadError = ref('')
@@ -302,7 +298,6 @@ async function save(): Promise<void> {
         global_daily_cny: budgetQuota,
       },
       agent: { ...agent },
-      cases: { settle_enabled: cases.settle_enabled },
     })
     Object.keys(newKeys).forEach((key) => { newKeys[key as keyof typeof newKeys] = '' })
     fillForm(await fetchSuperadminConfig())
@@ -691,20 +686,6 @@ function testText(result: SlotTestResult | null): string {
           </el-form-item>
           <el-form-item label="全局每日预算（元）">
             <el-input v-model="quotaInputs.budget" placeholder="留空 = 不限制" class="w220" />
-          </el-form-item>
-        </el-form>
-      </el-card>
-
-      <el-card class="block">
-        <template #header>案例沉淀（默认关闭）</template>
-        <p class="desc">
-          关闭时店员不能提交案例，管理员也不能批准入库。开启后店员可从已完成工单提交案例，
-          但仍需管理员在「案例库」逐条批准，批准后才以 category=case 摄入知识库并进入检索范围。
-        </p>
-        <el-form label-width="220px" class="grid-form">
-          <el-form-item label="允许提交案例">
-            <el-switch v-model="cases.settle_enabled" />
-            <span class="hint">{{ cases.settle_enabled ? '已开启：提交后待管理员批准' : '已关闭：提交与批准均被拒绝' }}</span>
           </el-form-item>
         </el-form>
       </el-card>

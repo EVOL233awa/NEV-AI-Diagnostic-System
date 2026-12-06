@@ -294,6 +294,37 @@ def test_case_settle_switch_off_blocks_submit_and_approve(
     assert client.post("/api/cases/1/approve", headers=admin_headers, json={}).status_code == 403
 
 
+def test_case_settle_switch_is_admin_only(client, owner_headers, staff_headers, admin_headers, db_session) -> None:
+    """总开关由管理员在案例审批页读写：其他角色 403，写入落盘 config.json 并热生效。"""
+    import json
+
+    from backend.config import CONFIG_PATH, case_settle_enabled, settings
+
+    previous = settings.raw.get("cases")
+    try:
+        assert client.get("/api/cases/settle", headers=owner_headers).status_code == 403
+        assert client.get("/api/cases/settle", headers=staff_headers).status_code == 403
+        assert client.put("/api/cases/settle", headers=staff_headers, json={"settle_enabled": True}).status_code == 403
+
+        before = client.get("/api/cases/settle", headers=admin_headers)
+        assert before.status_code == 200 and before.json() == {"settle_enabled": case_settle_enabled()}
+
+        r = client.put("/api/cases/settle", headers=admin_headers, json={"settle_enabled": True})
+        assert r.status_code == 200 and r.json()["settle_enabled"] is True
+        assert case_settle_enabled() is True
+        assert client.get("/api/cases/settle", headers=admin_headers).json() == {"settle_enabled": True}
+        assert json.loads(CONFIG_PATH.read_text(encoding="utf-8"))["cases"]["settle_enabled"] is True
+
+        r = client.put("/api/cases/settle", headers=admin_headers, json={"settle_enabled": False})
+        assert r.status_code == 200 and case_settle_enabled() is False
+        assert db_session.query(AuditLog).filter_by(action="case_settle_switch_update").count() >= 2
+    finally:
+        if previous is None:
+            settings.raw.pop("cases", None)
+        else:
+            settings.raw["cases"] = previous
+
+
 def test_case_reject_frees_session_for_resubmit(
     client, staff_headers, admin_headers, db_session, monkeypatch, case_settle_on
 ) -> None:

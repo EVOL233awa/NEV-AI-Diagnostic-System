@@ -41,7 +41,7 @@ Diagnosis card → one-click booking → staff accept/reschedule → repair resu
 17 routes share one app shell, sidebar, top bar and mobile tab bar, with five responsive widths from 360 to 1440. Dark cockpit theme, light print theme, and system/light/dark theme options; PWA install, keyboard focus and 44px touch targets.
 
 **Administration and operations**
-Admins get diagnosis QC, knowledge-base management with a retrieval test bench, case approval, member roles, statistics and audit logs. The superadmin console configures the main model (including aux key), embeddings, reranking, web search, ASR, quotas, the case settlement switch and agent parameters online, with hot reload and one-way key masking. Search and ASR usage record calls, duration and estimated cost in CNY; per-user or global daily quotas are optional and unlimited by default.
+Admins get diagnosis QC, knowledge-base management with a retrieval test bench, case approval (including the case settlement switch), member roles, statistics and audit logs. The superadmin console configures the main model (including aux key), embeddings, reranking, web search, ASR, quotas and agent parameters online, with hot reload and one-way key masking. Search and ASR usage record calls, duration and estimated cost in CNY; per-user or global daily quotas are optional and unlimited by default.
 
 **Security and privacy**
 JWT role-based authorization for four roles (owner / staff / admin / superadmin), PBKDF2-SHA256 password hashing, login failure rate limiting, CSP and security headers, upload size and type limits. The diagnosis summary card is always visible to staff; the original conversation is visible only after the owner enables "Staff can view my conversation", otherwise the API masks it and writes an audit entry. Without that consent, diagnosis QC returns only the diagnosis and its evidence chain, and masks the session title, case notes, plate number and VIN.
@@ -107,7 +107,7 @@ backend/
   rag/                   vector retrieval, BM25, reranking, chunk ingestion, evaluation gate
   seed/                  demo accounts, demo vehicle, built-in knowledge base
 frontend/                Vue 3 + TypeScript + Vite + Element Plus (17 routes)
-tests/                   pytest regression suite (244 cases)
+tests/                   pytest regression suite (246 cases)
 docs/                    architecture, user guide, screenshots
 data/                    runtime: config.json / data.db / logs/ (not committed)
 ```
@@ -160,7 +160,7 @@ Minimal `data/config.json`:
 | `asr.provider` | Speech recognition provider: `deepseek` / `openai` | `deepseek` |
 | `asr.max_seconds` / `asr.max_bytes` | Per-recording duration and size limits | `120` / `8388608` |
 | `quota.*` | Per-user daily ASR seconds, search calls, and global daily budget (CNY) | `null` (unlimited) |
-| `cases.settle_enabled` | Whether submitting and approving cases is allowed | `false` |
+| `cases.settle_enabled` | Whether submitting and approving cases is allowed (toggled by an admin on the case approval page) | `false` |
 | `cors_origins` | Cross-origin allowlist | local and demo domains |
 | `security.jwt_secret` | JWT signing key | generated on first start |
 | `superadmin.password` | superadmin password | generated on first start |
@@ -199,7 +199,7 @@ Known limitations:
 
 ```bash
 python -m pip install -r requirements-dev.txt
-python -m pytest tests/            # 244 passed, offline temp DB, real data/ untouched
+python -m pytest tests/            # 246 passed, offline temp DB, real data/ untouched
 cd frontend && npm run typecheck && npm run test && npm run build
 ```
 

@@ -26,7 +26,6 @@ from backend.config import (
     APP_VERSION,
     CONFIG_WRITE_LOCK,
     RERANK_PARAM_RANGES,
-    case_settle_enabled,
     save_raw,
     settings,
 )
@@ -157,19 +156,12 @@ class AgentIn(BaseModel):
     extract_input_chars: int | None = None
 
 
-class CasesIn(BaseModel):
-    """案例沉淀开关（cases 节）。None = 不修改。"""
-
-    settle_enabled: bool | None = None
-
-
 class ConfigIn(BaseModel):
     providers: ProvidersIn | None = None
     search: SearchIn | None = None
     asr: AsrIn | None = None
     quota: QuotaIn | None = None
     agent: AgentIn | None = None
-    cases: CasesIn | None = None
 
 
 class TestIn(BaseModel):
@@ -290,15 +282,6 @@ def _agent_view() -> dict[str, Any]:
     return {key: configured.get(key, default) for key, default in AGENT_DEFAULTS.items()}
 
 
-def _apply_cases(body: CasesIn) -> list[str]:
-    if body.settle_enabled is None:
-        return []
-    section = dict(settings.cases)
-    section["settle_enabled"] = bool(body.settle_enabled)
-    settings.raw["cases"] = section
-    return ["cases.settle_enabled"]
-
-
 @router.get("/config")
 def get_config(user: User = Depends(require_roles("superadmin"))) -> dict:
     return {
@@ -307,7 +290,6 @@ def get_config(user: User = Depends(require_roles("superadmin"))) -> dict:
         "asr": _asr_view(),
         "quota": _quota_view(),
         "agent": _agent_view(),
-        "cases": {"settle_enabled": case_settle_enabled()},
         "superadmin": {
             "password_source": _password_source(),
             "password_set": bool(settings.superadmin.get("password")),
@@ -558,8 +540,6 @@ def update_config(body: ConfigIn, db: DbSession, user: User = Depends(require_ro
                 touched += _apply_quota(body.quota)
             if body.agent is not None:
                 touched += _apply_agent(body.agent)
-            if body.cases is not None:
-                touched += _apply_cases(body.cases)
             if not touched:
                 raise HTTPException(status.HTTP_400_BAD_REQUEST, "没有需要保存的变更")
             save_raw(settings.raw)

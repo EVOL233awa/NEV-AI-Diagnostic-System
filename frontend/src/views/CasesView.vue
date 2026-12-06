@@ -4,10 +4,12 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { useRouter } from 'vue-router'
 import {
   approveCase,
+  fetchCaseSettleSwitch,
   fmtIso,
   listCases,
   oneLine,
   rejectCase,
+  updateCaseSettleSwitch,
   type CaseInfo,
   type CaseStatus,
 } from '../api/client'
@@ -29,6 +31,10 @@ const selected = ref<CaseInfo | null>(null)
 const reviewing = ref(false)
 
 const isAdmin = computed(() => auth.user?.role === 'admin')
+
+// 案例沉淀总开关：管理员在本页开关；关闭时店员提交与管理员批准都被拒绝
+const settleEnabled = ref(false)
+const switchSaving = ref(false)
 
 const SEVERITY_TAG: Record<string, { severity: string; label: string }> = {
   red: { severity: 'red', label: '需尽快检修' },
@@ -165,13 +171,47 @@ async function reject(target: CaseInfo): Promise<void> {
   }
 }
 
-onMounted(refresh)
+async function loadSettleSwitch(): Promise<void> {
+  if (!isAdmin.value) return
+  try {
+    settleEnabled.value = await fetchCaseSettleSwitch()
+  } catch (e) {
+    ElMessage.error(extractError(e))
+  }
+}
+
+async function toggleSettle(next: string | number | boolean): Promise<void> {
+  const enabled = next === true
+  switchSaving.value = true
+  try {
+    settleEnabled.value = await updateCaseSettleSwitch(enabled)
+    ElMessage.success(enabled ? '已开启：店员可提交案例，仍需逐条批准' : '已关闭：提交与批准均被拒绝')
+  } catch (e) {
+    settleEnabled.value = !enabled
+    ElMessage.error(extractError(e))
+  } finally {
+    switchSaving.value = false
+  }
+}
+
+onMounted(() => {
+  void refresh()
+  void loadSettleSwitch()
+})
 </script>
 
 <template>
   <div class="page">
     <PageHeader title="案例库" subtitle="店员提交 → 管理员批准后才以 category=case 摄入知识库，进入后续诊断检索范围">
       <template #actions>
+        <el-switch
+          v-if="isAdmin"
+          v-model="settleEnabled"
+          :loading="switchSaving"
+          active-text="允许沉淀案例"
+          aria-label="案例沉淀总开关"
+          @change="toggleSettle"
+        />
         <StatusChip v-if="pendingCount" :label="`${pendingCount} 条待批准`" tone="warn" dot />
         <el-button @click="refresh">刷新</el-button>
         <el-button @click="router.push('/staff/appointments')">从工单提交案例</el-button>
