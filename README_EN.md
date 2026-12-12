@@ -38,7 +38,7 @@ The built-in knowledge base has 300+ entries (195 OBD-II codes and 105 EV knowle
 Diagnosis card → one-click booking → staff accept/reschedule → repair result → case submitted for admin approval → HTML printout. A state machine governs transitions, and new orders trigger a 30-second polling reminder. Owners decide whether staff may view the original conversation.
 
 **Four consoles**
-17 routes share one app shell, sidebar, top bar and mobile tab bar, with five responsive widths from 360 to 1440. Dark cockpit theme, light print theme, and system/light/dark theme options; PWA install, keyboard focus and 44px touch targets.
+17 routes share one app shell, sidebar, top bar and mobile tab bar, with five responsive widths from 360 to 1440. Dark cockpit theme, light print theme, and system/light/dark/Blue Archive appearance options; PWA install, keyboard focus and 44px touch targets.
 
 **Administration and operations**
 Admins get diagnosis QC, knowledge-base management with a retrieval test bench, case approval (including the case settlement switch), member roles, statistics and audit logs. The superadmin console configures the main model (including aux key), embeddings, reranking, web search, ASR, quotas and agent parameters online, with hot reload and one-way key masking. Search and ASR usage record calls, duration and estimated cost in CNY; per-user or global daily quotas are optional and unlimited by default.
@@ -107,7 +107,7 @@ backend/
   rag/                   vector retrieval, BM25, reranking, chunk ingestion, evaluation gate
   seed/                  demo accounts, demo vehicle, built-in knowledge base
 frontend/                Vue 3 + TypeScript + Vite + Element Plus (17 routes)
-tests/                   pytest regression suite (246 cases)
+tests/                   pytest regression suite (247 cases)
 docs/                    architecture, user guide, screenshots
 data/                    runtime: config.json / data.db / logs/ (not committed)
 ```
@@ -199,11 +199,19 @@ Known limitations:
 
 ```bash
 python -m pip install -r requirements-dev.txt
-python -m pytest tests/            # 246 passed, offline temp DB, real data/ untouched
+python -m pytest tests/            # 247 passed, offline temp DB, real data/ untouched
 cd frontend && npm run typecheck && npm run test && npm run build
 ```
 
-The front-end Vitest suite has 15 cases covering the recording state machine, WAV encoding and summary-card normalization. The back end covers chunking and retrieval, context compression, tool-call consistency, evidence chain, permission matrix, appointment transitions, privacy gate, ASR quotas, search fallback, login rate limiting, config migration and atomic writes; all external model calls are mocked.
+The front-end Vitest suite has 24 cases covering the recording state machine, WAV encoding, summary-card normalization and appearance switching. The back end covers chunking and retrieval, context compression, tool-call consistency, evidence chain, permission matrix, appointment transitions, privacy gate, ASR quotas, search fallback, login rate limiting, config migration and atomic writes; all external model calls are mocked.
+
+## References
+
+Parts of this project draw on community projects and public skills in design and implementation; the sources are listed below, and the licenses and source notes of third-party parts are kept alongside the files in the repository.
+
+| Capability | Source |
+|---|---|
+| Blue Archive appearance (color, component and motion rules) | [Tommhy0/ba-frontend-style](https://github.com/Tommhy0/ba-frontend-style) |
 
 ## License
 
