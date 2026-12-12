@@ -167,12 +167,12 @@ def update_privacy(body: PrivacyIn, user: CurrentUser, db: DbSession) -> dict:
 
 
 class PreferencesIn(BaseModel):
-    theme: Literal["system", "light", "dark"] | None = None
+    theme: Literal["system", "light", "dark", "ba"] | None = None
 
 
 @router.patch("/preferences")
 def update_preferences(body: PreferencesIn, user: CurrentUser, db: DbSession) -> dict:
-    """界面偏好：主题可为跟随系统（默认）/ 浅色 / 深色。"""
+    """界面偏好：主题可为跟随系统（默认）/ 浅色 / 深色 / 蔚蓝档案（ba）。"""
     if body.theme is None:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "没有需要更新的偏好设置")
     user.theme = body.theme

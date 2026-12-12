@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { fetchHealth } from '../../api/client'
+import brandLogo from '../../assets/ba/brand/nev-diag-logo.png'
 import { ROLE_HOME_LABEL, type NavItem } from '../../config/navigation'
 import { ROLE_LABELS, auth, logout } from '../../stores/auth'
 
@@ -47,10 +48,14 @@ onMounted(async () => {
           <path d="M12 8.2h8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
         </svg>
       </span>
+      <!-- 蔚蓝档案外观下由主标题标志取代图标与英文字样 -->
+      <img class="brand-logo" :src="brandLogo" alt="NEV DIAG" width="378" height="199" />
       <span class="brand-text">
         <strong>NEV DIAG</strong>
         <small>新能源汽车智能诊断</small>
       </span>
+      <!-- 蔚蓝档案外观下显示在标志下方的全名 -->
+      <small class="brand-fullname">新能源汽车AI智能诊断系统</small>
     </RouterLink>
 
     <div class="role-card">
@@ -126,6 +131,14 @@ onMounted(async () => {
   background: var(--hmi-accent-soft);
   border: 1px solid var(--hmi-accent-line);
   box-shadow: 0 0 18px rgba(53, 214, 194, 0.12);
+}
+
+.brand-logo {
+  display: none;
+}
+
+.brand-fullname {
+  display: none;
 }
 
 .brand-text {

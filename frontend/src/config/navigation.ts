@@ -91,10 +91,3 @@ export function titleForPath(path: string): string {
   if (path.startsWith('/report/appointment/')) return '诊断报告'
   return PATH_TITLES[path] ?? '新能源汽车 AI 诊断'
 }
-
-/** 2.2 样板路由：只有这些路由套用 v2 令牌，验证通过后再全站提升。 */
-const V2_ROUTES = new Set(['/admin/diagnosis'])
-
-export function isV2Route(path: string): boolean {
-  return V2_ROUTES.has(path)
-}

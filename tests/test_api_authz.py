@@ -121,6 +121,9 @@ def test_theme_preference_roundtrip(client, owner_headers) -> None:
     r = client.patch("/api/auth/preferences", headers=owner_headers, json={"theme": "light"})
     assert r.status_code == 200 and r.json()["theme"] == "light"
     assert client.get("/api/auth/me", headers=owner_headers).json()["user"]["theme"] == "light"
+    r = client.patch("/api/auth/preferences", headers=owner_headers, json={"theme": "ba"})
+    assert r.status_code == 200 and r.json()["theme"] == "ba"
+    assert client.get("/api/auth/me", headers=owner_headers).json()["user"]["theme"] == "ba"
     assert client.patch(
         "/api/auth/preferences", headers=owner_headers, json={"theme": "blue"},
     ).status_code == 422

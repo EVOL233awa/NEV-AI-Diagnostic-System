@@ -45,8 +45,9 @@ const detail = ref<DiagDetail | null>(null)
 const detailTab = ref<'chat' | 'evidence' | 'map'>('chat')
 const activeId = ref<number | null>(null)
 
-// 宽屏常驻右侧质控概览，窄屏仍走抽屉
-const wideQuery = window.matchMedia('(min-width: 1241px)')
+// 宽屏常驻右侧质控概览，窄屏仍走抽屉。
+// 阈值按表格最小总宽 826px 反推：窗口宽于 1440px 时左栏才放得下七列，否则固定操作列会压住数据列
+const wideQuery = window.matchMedia('(min-width: 1440px)')
 const isWide = ref(wideQuery.matches)
 function onWideChange(event: MediaQueryListEvent): void {
   isWide.value = event.matches
@@ -720,10 +721,10 @@ onBeforeUnmount(() => {
   }
 }
 
-/* ---------- 2.2 样板：表格 + 常驻质控概览 ---------- */
+/* ---------- 表格 + 常驻质控概览 ---------- */
 .v2-split {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 340px;
+  grid-template-columns: minmax(0, 1fr) 300px;
   gap: var(--hmi-gap-4);
   align-items: stretch;
 }
@@ -752,7 +753,7 @@ onBeforeUnmount(() => {
 .v2-stage[data-step='2'] i:nth-child(-n + 2),
 .v2-stage[data-step='3'] i:nth-child(-n + 3),
 .v2-stage[data-step='4'] i:nth-child(-n + 4) {
-  background: var(--v2-stage-on);
+  background: var(--hmi-text-2);
 }
 
 .v2-detail {
@@ -895,7 +896,7 @@ onBeforeUnmount(() => {
   inline-size: 7px;
   block-size: 7px;
   border-radius: 50%;
-  background: var(--v2-stage-on);
+  background: var(--hmi-text-2);
 }
 
 .v2-timeline li.current::after {
@@ -952,7 +953,7 @@ onBeforeUnmount(() => {
   color: var(--hmi-text-2);
 }
 
-@media (max-width: 1240px) {
+@media (max-width: 1439.98px) {
   .v2-split {
     grid-template-columns: 1fr;
   }

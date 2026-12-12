@@ -58,7 +58,7 @@ export interface AuthUser {
   display_name: string
   privacy_share_dialog: boolean
   privacy_share_admin: boolean
-  theme: 'system' | 'dark' | 'light'
+  theme: 'system' | 'dark' | 'light' | 'ba'
 }
 
 export interface LoginResp {
@@ -478,7 +478,7 @@ export async function updatePrivacy(
   await http.patch('/api/auth/privacy', patch)
 }
 
-export async function updatePreferences(theme: 'system' | 'dark' | 'light'): Promise<void> {
+export async function updatePreferences(theme: 'system' | 'dark' | 'light' | 'ba'): Promise<void> {
   await http.patch('/api/auth/preferences', { theme })
 }
 

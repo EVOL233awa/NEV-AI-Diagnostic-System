@@ -5,6 +5,26 @@
     <!-- viewport-fit=cover：启用 safe-area 环境变量（iPhone 底部横条/刘海适配的前提） -->
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#080d10" />
+    <!-- 首帧前按本地外观偏好写 <html> 类，避免登录页闪一下错误外观；initTheme() 随后接管 -->
+    <script>
+      (function () {
+        try {
+          var stored = localStorage.getItem('nev2_theme');
+          var mode =
+            stored === 'light' || stored === 'dark' || stored === 'ba'
+              ? stored
+              : window.matchMedia('(prefers-color-scheme: dark)').matches
+                ? 'dark'
+                : 'light';
+          var classes = document.documentElement.classList;
+          classes.remove('dark', 'light', 'ba', 'ba-theme');
+          classes.add(mode);
+          if (mode === 'ba') classes.add('ba-theme');
+        } catch (error) {
+          /* localStorage 不可用时保持默认深色，由 initTheme() 兜底 */
+        }
+      })();
+    </script>
     <!-- PWA：添加到主屏幕后以独立窗口运行（无浏览器地址栏） -->
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />

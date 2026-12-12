@@ -1,0 +1,1112 @@
+/* 蔚蓝档案外观：所有规则限定在 html.ba 下，其他外观不受影响。
+   配色与斜角来自技能 v3.3.2 的设计与组件规范；按钮填充只用青蓝/浅蓝/白/黄四色，
+   藏青与深蓝只作文字、描边、背景与结构线，不使用紫色。 */
+
+/* 标题圆体：Nowar Rounded CN Bold 的子集（GB2312），OFL 1.1，见 assets/ba/fonts/SOURCE.md */
+@font-face {
+  font-family: 'NEV Rounded Title';
+  src: url('../assets/ba/fonts/NEV-Rounded-Title-Bold.woff2') format('woff2');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* ───────── 令牌 ───────── */
+html.ba {
+  color-scheme: light;
+
+  --ba-navy: #2d4c72;
+  --ba-ink: #2d4664;
+  --ba-icon: #466397;
+  --ba-cyan: #72daff;
+  --ba-pale: #eaf4ff;
+  --ba-paper: #ffffff;
+  --ba-popup: #f0f0f0;
+  --ba-yellow: #ffee00;
+  --ba-line: #d4e2eb;
+  --ba-title-font: 'NEV Rounded Title', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif;
+
+  --hmi-bg: #eaf4fb;
+  --hmi-bg-deep: #dcecf7;
+  --hmi-bg-glow-a: rgba(114, 218, 255, 0.16);
+  --hmi-bg-glow-b: rgba(45, 76, 114, 0.05);
+  --hmi-surface: #ffffff;
+  --hmi-surface-2: #f3f8fc;
+  --hmi-surface-3: #eaf4ff;
+  --hmi-surface-hover: #eaf4ff;
+  --hmi-line: #d4e2eb;
+  --hmi-line-soft: rgba(45, 76, 114, 0.1);
+  --hmi-line-strong: rgba(45, 76, 114, 0.24);
+
+  --hmi-text: #2d4664;
+  --hmi-text-2: #4c5866;
+  --hmi-text-3: #5a626e;
+  --hmi-muted: #7c8794;
+  --hmi-on-accent: #ffffff;
+
+  /* 强调色在界面上绝大多数是文字与描边，取藏青保证对比度；按钮填充另按四色覆写 */
+  --hmi-accent: #2d4c72;
+  --hmi-accent-strong: #1f3a5c;
+  --hmi-accent-dim: #466397;
+  --hmi-accent-soft: #eaf4ff;
+  --hmi-accent-line: #72daff;
+  --hmi-info: #2d6fb8;
+  --hmi-info-soft: #e8f2fc;
+  --hmi-ok: #1f8a4c;
+  --hmi-ok-soft: #e6f6ec;
+  --hmi-warn: #a36200;
+  --hmi-warn-soft: #fdf1dc;
+  --hmi-danger: #b33232;
+  --hmi-danger-soft: #fbeaea;
+  --hmi-neutral-soft: #eef3f7;
+
+  --hmi-radius-sm: 4px;
+  --hmi-radius: 7px;
+  --hmi-radius-lg: 7px;
+  --hmi-radius-xl: 12px;
+  --hmi-shadow-1: 0 3px 9px rgba(45, 76, 114, 0.05);
+  --hmi-shadow-2: 0 18px 50px rgba(23, 43, 64, 0.3);
+  --hmi-shadow-accent: 0 0 0 1px var(--ba-cyan), 0 6px 18px rgba(45, 76, 114, 0.12);
+  --hmi-chrome-bg: #ffffff;
+  --hmi-chrome-bg-strong: #ffffff;
+
+  --el-color-primary: #2d4c72;
+  --el-color-primary-light-3: #6f86a8;
+  --el-color-primary-light-5: #9fb0c8;
+  --el-color-primary-light-7: #c7d2e0;
+  --el-color-primary-light-8: #d9e1ea;
+  --el-color-primary-light-9: #eaf0f6;
+  --el-color-primary-dark-2: #1f3a5c;
+  --el-color-success: var(--hmi-ok);
+  --el-color-warning: var(--hmi-warn);
+  --el-color-danger: var(--hmi-danger);
+  --el-color-error: var(--hmi-danger);
+  --el-color-info: var(--hmi-text-3);
+
+  --el-bg-color: #ffffff;
+  --el-bg-color-page: var(--hmi-bg);
+  --el-bg-color-overlay: #f3f6f7;
+  --el-fill-color: #f3f8fc;
+  --el-fill-color-light: #f3f8fc;
+  --el-fill-color-lighter: #f8fbfd;
+  --el-fill-color-extra-light: #f8fbfd;
+  --el-fill-color-dark: #eaf4ff;
+  --el-fill-color-darker: #eaf4ff;
+  --el-fill-color-blank: #ffffff;
+
+  --el-border-color: #d4e2eb;
+  --el-border-color-light: #dce9f2;
+  --el-border-color-lighter: #e6eff5;
+  --el-border-color-extra-light: #eef4f8;
+  --el-border-color-dark: #b9cfdd;
+  --el-border-color-darker: #a6bfd1;
+
+  --el-text-color-primary: var(--hmi-text);
+  --el-text-color-regular: var(--hmi-text-2);
+  --el-text-color-secondary: var(--hmi-text-3);
+  --el-text-color-placeholder: var(--hmi-muted);
+  --el-text-color-disabled: #9aa7b3;
+
+  --el-border-radius-base: 4px;
+  --el-border-radius-small: 3px;
+  --el-box-shadow: 0 8px 24px rgba(23, 43, 64, 0.2);
+  --el-box-shadow-light: 0 3px 9px rgba(45, 76, 114, 0.05);
+  --el-mask-color: rgba(0, 0, 0, 0.498);
+  --el-mask-color-extra-light: rgba(0, 0, 0, 0.3);
+  --el-disabled-bg-color: #dce3e9;
+  --el-disabled-text-color: #617386;
+  --el-disabled-border-color: #c9d4dd;
+}
+
+html.ba body {
+  background: #b7e0f6;
+}
+
+html.ba a {
+  color: var(--ba-navy);
+}
+
+html.ba a:hover {
+  color: #168dc3;
+}
+
+html.ba :focus-visible {
+  outline: 3px solid var(--ba-navy);
+  outline-offset: 2px;
+}
+
+html.ba ::selection {
+  background: rgba(114, 218, 255, 0.45);
+  color: var(--ba-ink);
+}
+
+html.ba * {
+  scrollbar-color: #80cbe8 #e2eaee;
+}
+
+/* ───────── 背景：网格底图 + 两层反向呼吸的几何亮带 ───────── */
+/* 底图与亮带都按原始像素平铺，不随页面高度缩放：#app 的高度跟着内容变，
+   用 cover 会让长页面把图放大，切换页面时纹理大小忽大忽小。
+   底图高 720px，只能横向平铺；图高之外用与图底同色的底色接续。 */
+html.ba #app {
+  position: relative;
+  isolation: isolate;
+  background-color: #f5f3fa;
+  background-image: url('../assets/ba/background/Scenario_Bg.png');
+  background-position: center top;
+  background-size: auto;
+  background-repeat: repeat-x;
+}
+
+html.ba #app::before,
+html.ba #app::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-position: center top;
+  background-size: auto;
+  mix-blend-mode: screen;
+  opacity: 0.2;
+  animation: ba-background-breathe 1.25s linear infinite alternate;
+}
+
+html.ba #app::before {
+  background-image:
+    linear-gradient(120deg, transparent 20%, #fff8 20% 38%, transparent 38% 72%, #ffffff45 72% 83%, transparent 83%),
+    url('../assets/ba/background/UITex_BGPoliLight_1.png');
+}
+
+html.ba #app::after {
+  background-image: url('../assets/ba/background/UITex_BGPoliLight_4.png');
+  animation-direction: alternate-reverse;
+  opacity: 0.5;
+}
+
+@keyframes ba-background-breathe {
+  from {
+    opacity: 0.2;
+  }
+
+  to {
+    opacity: 0.5;
+  }
+}
+
+/* ───────── 标题与文字 ───────── */
+html.ba h1,
+html.ba h2,
+html.ba h3,
+html.ba .el-dialog__title,
+html.ba .el-drawer__title,
+html.ba .el-message-box__title {
+  font-family: var(--ba-title-font);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+html.ba body .page-header .titles h2 {
+  position: relative;
+  align-self: flex-start;
+  font-size: clamp(1.15rem, 1.7vw, 1.45rem);
+  letter-spacing: -0.03em;
+}
+
+html.ba body .page-header .titles h2::after {
+  content: '';
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block-end: -0.22rem;
+  inline-size: 80%;
+  block-size: 4px;
+  background: var(--ba-yellow);
+  opacity: 0.937;
+}
+
+html.ba .page-header .back {
+  border-color: var(--ba-line);
+  background: var(--ba-pale);
+  color: var(--ba-navy);
+}
+
+html.ba .skip-link {
+  background: var(--ba-cyan);
+  color: var(--ba-ink);
+}
+
+/* ───────── 卡片与面板 ───────── */
+html.ba .hmi-card {
+  background: var(--ba-paper);
+  border: 1px solid #dce9f2;
+  border-radius: 7px;
+  box-shadow: 0 3px 9px rgba(45, 76, 114, 0.05);
+}
+
+html.ba .hmi-empty {
+  border-color: #b9cfdd;
+  background: rgba(255, 255, 255, 0.6);
+}
+
+html.ba .hmi-divider {
+  background: #dce9f2;
+}
+
+/* ───────── 顶栏 ───────── */
+html.ba .topbar {
+  border-block-end: 1px solid var(--ba-line);
+  background: var(--ba-paper);
+  box-shadow: 0 3px 8px rgba(45, 76, 114, 0.06);
+  backdrop-filter: none;
+}
+
+html.ba .topbar::before {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  inline-size: min(360px, 60%);
+  z-index: -1;
+  pointer-events: none;
+  background: url('../assets/ba/sprites/Common_Top_Menu_Bg.png') left top / auto 180% no-repeat;
+  -webkit-mask-image: linear-gradient(90deg, #000 35%, transparent);
+  mask-image: linear-gradient(90deg, #000 35%, transparent);
+  opacity: 0.72;
+}
+
+html.ba .topbar .titles h1 {
+  font-size: 1.05rem;
+  color: var(--ba-ink);
+}
+
+html.ba .topbar .menu-btn,
+html.ba .topbar .status,
+html.ba .topbar .user {
+  border-color: var(--ba-line);
+  background: var(--ba-pale);
+  color: var(--ba-navy);
+}
+
+html.ba .topbar .user:hover,
+html.ba .topbar .menu-btn:hover {
+  border-color: var(--ba-cyan);
+  color: var(--ba-ink);
+}
+
+html.ba .topbar .avatar {
+  background: var(--ba-cyan);
+  color: var(--ba-ink);
+}
+
+html.ba .topbar .dot.on {
+  box-shadow: none;
+}
+
+/* ───────── 侧栏 ───────── */
+html.ba .shell__nav {
+  border-inline-end: 1px solid var(--ba-line);
+  background: var(--ba-paper);
+  box-shadow: 3px 0 12px rgba(45, 76, 114, 0.05);
+  backdrop-filter: none;
+}
+
+html.ba .sidenav.is-mobile,
+html.ba .nav-drawer .el-drawer {
+  background: var(--ba-paper);
+}
+
+/* 品牌位：主标题标志取代图标与英文字样，全名居中排在标志下方 */
+html.ba .brand {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.3rem;
+}
+
+html.ba .brand-mark,
+html.ba .brand-text {
+  display: none;
+}
+
+html.ba .brand-logo {
+  display: block;
+  inline-size: 172px;
+  block-size: auto;
+}
+
+html.ba .brand-fullname {
+  display: block;
+  inline-size: 172px;
+  color: var(--hmi-text-3);
+  font-size: 0.66rem;
+  letter-spacing: 0.04em;
+  text-align: center;
+  white-space: nowrap;
+}
+
+html.ba .role-card {
+  border-color: #dce9f2;
+  background: var(--ba-pale);
+}
+
+html.ba .role-dot {
+  background: var(--ba-cyan);
+  box-shadow: 0 0 0 4px rgba(114, 218, 255, 0.25);
+}
+
+html.ba .nav-item {
+  min-block-size: 42px;
+  border-radius: 4px;
+  color: var(--hmi-text-2);
+  font-weight: 600;
+}
+
+html.ba .nav-item:hover {
+  background: var(--ba-pale);
+  color: var(--ba-navy);
+}
+
+html.ba .nav-item.active {
+  position: relative;
+  border-color: transparent;
+  background: var(--ba-pale);
+  color: var(--ba-navy);
+  font-weight: 700;
+}
+
+/* 选中项左侧连续青色斜边：只倾斜装饰层，文字保持正立 */
+html.ba .nav-item.active::before {
+  content: '';
+  position: absolute;
+  inset-block: 4px;
+  inset-inline-start: -1px;
+  inline-size: 5px;
+  border-radius: 2px;
+  background: var(--ba-cyan);
+  transform: skewX(-10deg);
+}
+
+html.ba .logout {
+  border-color: #b9cfdd;
+  background: var(--ba-paper);
+  color: var(--ba-navy);
+  font-weight: 600;
+}
+
+html.ba .logout:hover {
+  border-color: var(--hmi-danger);
+  color: var(--hmi-danger);
+  background: var(--ba-paper);
+}
+
+html.ba .foot {
+  border-block-start-color: #dce9f2;
+}
+
+/* ───────── 移动端底栏 ───────── */
+html.ba .tabbar {
+  border-block-start: 1px solid #cfe4f0;
+  background: rgba(255, 255, 255, 0.95);
+  box-shadow: 0 -8px 26px rgba(45, 76, 114, 0.08);
+  backdrop-filter: blur(12px);
+}
+
+html.ba .tabbar::before {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  inset-block-start: 0;
+  block-size: 3px;
+  background: linear-gradient(90deg, transparent, rgba(114, 218, 255, 0.55) 22%, rgba(114, 218, 255, 0.55) 78%, transparent);
+  pointer-events: none;
+}
+
+html.ba .tab {
+  position: relative;
+  gap: 3px;
+  color: #4b6c80;
+  font-weight: 700;
+}
+
+html.ba .tab:hover {
+  color: var(--ba-navy);
+}
+
+html.ba .tab.active {
+  color: var(--ba-navy);
+}
+
+html.ba .tab.active::after {
+  content: '';
+  position: absolute;
+  inset-block-end: calc(4px + env(safe-area-inset-bottom, 0px));
+  inline-size: 20px;
+  block-size: 3px;
+  border-radius: 2px;
+  background: var(--ba-yellow);
+  box-shadow: 0 0 6px rgba(255, 238, 0, 0.55);
+}
+
+html.ba .tab-icon {
+  font-size: 22px;
+}
+
+html.ba .more-item {
+  border-color: #dce9f2;
+  background: var(--ba-paper);
+  color: var(--hmi-text-2);
+}
+
+html.ba .more-item.active {
+  border-color: var(--ba-cyan);
+  background: var(--ba-pale);
+  color: var(--ba-navy);
+}
+
+/* ───────── 按钮：四种填充，10° 斜角只作用在背景层 ───────── */
+html.ba .el-button {
+  --ba-button-angle: -10deg;
+  --ba-button-fill: var(--ba-pale);
+  position: relative;
+  isolation: isolate;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ba-ink);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  transition: transform 167ms cubic-bezier(0.42, 0.34, 0.12, 1);
+}
+
+html.ba .el-button::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: 4px;
+  background: var(--ba-button-fill);
+  box-shadow: 0 3px 5px rgba(45, 76, 114, 0.15);
+  transform: skewX(var(--ba-button-angle));
+  transition: filter 120ms ease;
+}
+
+html.ba .el-button::after {
+  content: '';
+  position: absolute;
+  inset: 2px;
+  z-index: -1;
+  border-radius: 3px;
+  background: linear-gradient(120deg, transparent 56%, #ffffff35 56%, #ffffff35 75%, transparent 75%);
+  transform: skewX(var(--ba-button-angle));
+  pointer-events: none;
+}
+
+html.ba .el-button:hover:not(:disabled):not(.is-disabled)::before {
+  filter: brightness(1.04);
+}
+
+html.ba .el-button:active:not(:disabled):not(.is-disabled) {
+  transform: scale(0.95);
+}
+
+html.ba .el-button--primary {
+  --ba-button-fill: var(--ba-cyan);
+  color: var(--ba-ink);
+}
+
+html.ba .el-button--success,
+html.ba .el-button--warning,
+html.ba .el-button--danger,
+html.ba .el-button--info {
+  --ba-button-fill: var(--ba-paper);
+}
+
+/* 语义色只走文字，不做红色“危险”按钮底色，也不加描边：
+   描边在技能里只给藏青、深蓝和灰，语义按钮一律白底 */
+html.ba .el-button--success {
+  color: var(--hmi-ok);
+}
+
+html.ba .el-button--warning {
+  color: var(--hmi-warn);
+}
+
+html.ba .el-button--danger {
+  color: var(--hmi-danger);
+}
+
+html.ba .el-button--info {
+  color: var(--hmi-text-2);
+}
+
+html.ba .el-button.is-disabled,
+html.ba .el-button:disabled {
+  --ba-button-fill: #dce3e9;
+  color: #617386;
+  cursor: not-allowed;
+}
+
+html.ba .el-button.is-disabled::after,
+html.ba .el-button:disabled::after {
+  display: none;
+}
+
+html.ba .el-button.is-disabled::before,
+html.ba .el-button:disabled::before {
+  box-shadow: none;
+}
+
+html.ba .el-button.is-round {
+  --ba-button-angle: 0deg;
+  border-radius: 999px;
+}
+
+html.ba .el-button.is-circle {
+  --ba-button-angle: 0deg;
+  border-radius: 50%;
+}
+
+html.ba .el-button.is-text,
+html.ba .el-button.is-link {
+  --ba-button-angle: 0deg;
+  color: var(--ba-navy);
+}
+
+html.ba .el-button.is-text::before,
+html.ba .el-button.is-text::after,
+html.ba .el-button.is-link::before,
+html.ba .el-button.is-link::after {
+  display: none;
+}
+
+html.ba .el-button.is-text:hover:not(:disabled):not(.is-disabled),
+html.ba .el-button.is-link:hover:not(:disabled):not(.is-disabled) {
+  background: var(--ba-pale);
+  color: #168dc3;
+}
+
+html.ba .el-button.is-text.el-button--danger,
+html.ba .el-button.is-link.el-button--danger {
+  color: var(--hmi-danger);
+}
+
+html.ba .el-button-group .el-button {
+  --ba-button-angle: 0deg;
+  margin-inline-start: 0;
+}
+
+html.ba .el-button-group .el-button::before {
+  border-radius: 0;
+}
+
+/* ───────── 单选按钮组（分段）与开关 ───────── */
+html.ba .el-radio-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-inline-size: 100%;
+}
+
+html.ba .el-radio-button {
+  margin: 0;
+  --el-radio-button-checked-bg-color: var(--ba-cyan);
+  --el-radio-button-checked-text-color: var(--ba-ink);
+  --el-radio-button-checked-border-color: var(--ba-cyan);
+}
+
+html.ba .el-radio-button__inner {
+  border: 1px solid #b9cfdd;
+  border-radius: 6px;
+  background: var(--ba-paper);
+  color: var(--ba-navy);
+  font-weight: 600;
+}
+
+html.ba .el-radio-button__original-radio:checked + .el-radio-button__inner {
+  border-color: var(--ba-cyan);
+  background: var(--ba-cyan);
+  color: var(--ba-ink);
+  font-weight: 700;
+  box-shadow: none;
+}
+
+html.ba .el-radio-button__inner:hover {
+  color: #168dc3;
+}
+
+html.ba .el-switch.is-checked .el-switch__core {
+  border-color: var(--ba-cyan);
+  background: var(--ba-cyan);
+}
+
+html.ba .el-switch__core {
+  border-color: #b9cfdd;
+  background: #dce3e9;
+}
+
+html.ba .el-checkbox__inner,
+html.ba .el-radio__inner {
+  border-color: #a6bfd1;
+}
+
+html.ba .el-checkbox__input.is-checked .el-checkbox__inner,
+html.ba .el-radio__input.is-checked .el-radio__inner {
+  border-color: var(--ba-navy);
+  background: var(--ba-navy);
+}
+
+/* ───────── 输入 ───────── */
+html.ba .el-input__wrapper,
+html.ba .el-textarea__inner,
+html.ba .el-select__wrapper {
+  border-radius: 4px;
+  background: #f3f8fc;
+  box-shadow: 0 0 0 1px #a6bfd1 inset;
+}
+
+html.ba .el-input__wrapper:hover,
+html.ba .el-textarea__inner:hover,
+html.ba .el-select__wrapper:hover {
+  box-shadow: 0 0 0 1px var(--ba-icon) inset;
+}
+
+html.ba .el-input__wrapper.is-focus,
+html.ba .el-textarea__inner:focus,
+html.ba .el-select__wrapper.is-focused {
+  box-shadow: 0 0 0 2px var(--ba-cyan) inset;
+}
+
+/* 文本框的聚焦态由外框青色描边表达，内层 input 不再叠一圈藏青轮廓 */
+html.ba .el-input__inner:focus-visible,
+html.ba .el-textarea__inner:focus-visible,
+html.ba .el-select__wrapper:focus-visible {
+  outline: none;
+}
+
+html.ba .el-input__inner,
+html.ba .el-textarea__inner {
+  color: var(--ba-ink);
+}
+
+html.ba .el-form-item__label {
+  color: var(--ba-navy);
+  font-weight: 700;
+}
+
+html.ba .el-form-item__error {
+  color: #913333;
+}
+
+/* ───────── 表格 ───────── */
+html.ba .el-table {
+  --el-table-bg-color: var(--ba-paper);
+  --el-table-tr-bg-color: var(--ba-paper);
+  --el-table-header-bg-color: var(--ba-pale);
+  --el-table-header-text-color: var(--ba-navy);
+  --el-table-row-hover-bg-color: #f3f8fc;
+  --el-table-current-row-bg-color: #e3f6ff;
+  --el-table-border-color: #e3edf3;
+  --el-table-text-color: var(--hmi-text-2);
+  border-radius: 6px;
+}
+
+html.ba .el-table th.el-table__cell {
+  font-weight: 700;
+}
+
+html.ba .el-table__empty-text {
+  color: var(--hmi-text-3);
+}
+
+/* ───────── 弹窗、抽屉、浮层 ───────── */
+html.ba .el-dialog {
+  display: flex;
+  flex-direction: column;
+  max-block-size: calc(100vh - 2rem);
+  max-block-size: calc(100dvh - 2rem);
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.7);
+  border-radius: 12px;
+  background: var(--ba-popup);
+  box-shadow: 0 18px 50px rgba(23, 43, 64, 0.35);
+  overflow: hidden;
+}
+
+html.ba .el-dialog__header {
+  position: relative;
+  isolation: isolate;
+  flex: none;
+  display: grid;
+  place-items: center;
+  min-block-size: 64px;
+  margin: 0;
+  padding: 0.75rem 4rem 1rem;
+  background: #eef3f4;
+  border-block-end: 2px solid #d7dfe2;
+}
+
+html.ba .el-dialog__header::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: url('../assets/ba/fx/Popup_Img_Deco_2.png') left top / auto 100% no-repeat;
+  opacity: 0.88;
+}
+
+html.ba .el-dialog__title {
+  font-size: 1.35rem;
+  line-height: 1.25;
+  text-align: center;
+  color: var(--ba-ink);
+}
+
+/* 标题下方短黄线 */
+html.ba .el-dialog__header::after {
+  content: '';
+  position: absolute;
+  inset-block-end: 0.45rem;
+  inset-inline-start: 50%;
+  inline-size: 3.8rem;
+  block-size: 4px;
+  background: var(--ba-yellow);
+  transform: translateX(-50%);
+}
+
+html.ba .el-dialog__headerbtn {
+  inset-block-start: 50%;
+  inset-inline-end: 8px;
+  inline-size: 44px;
+  block-size: 44px;
+  border-radius: 6px;
+  background: transparent;
+  transform: translateY(-50%);
+}
+
+html.ba .el-dialog__headerbtn .el-dialog__close {
+  color: var(--ba-ink);
+  font-size: 20px;
+}
+
+html.ba .el-dialog__headerbtn:hover .el-dialog__close {
+  color: #168dc3;
+}
+
+html.ba .el-dialog__body {
+  position: relative;
+  z-index: 1;
+  flex: 1 1 auto;
+  min-block-size: 0;
+  padding: 1.25rem 1.5rem;
+  overflow: auto;
+  overscroll-behavior: contain;
+  color: var(--hmi-text-2);
+}
+
+html.ba .el-dialog__footer {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  padding: 0.9rem 1.5rem;
+  border-block-start: 1px solid #d2dce1;
+  background: rgba(240, 242, 243, 0.85);
+}
+
+html.ba .el-dialog::after {
+  content: '';
+  position: absolute;
+  inset-inline-end: 0;
+  inset-block-end: 0;
+  inline-size: 70%;
+  block-size: 65%;
+  pointer-events: none;
+  background: url('../assets/ba/fx/Popup_Img_Deco_1.png') right bottom / contain no-repeat;
+  opacity: 0.5;
+}
+
+html.ba .el-drawer {
+  background: var(--ba-popup);
+}
+
+html.ba .el-drawer__header {
+  position: relative;
+  isolation: isolate;
+  flex: none;
+  display: grid;
+  place-items: center;
+  min-block-size: 60px;
+  margin: 0;
+  padding: 0.75rem 3.5rem 1rem;
+  background: #eef3f4;
+  border-block-end: 2px solid #d7dfe2;
+  color: var(--ba-ink);
+}
+
+html.ba .el-drawer__header::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: url('../assets/ba/fx/Popup_Img_Deco_2.png') left top / auto 100% no-repeat;
+  opacity: 0.88;
+}
+
+html.ba .el-drawer__header::after {
+  content: '';
+  position: absolute;
+  inset-block-end: 0.45rem;
+  inset-inline-start: 50%;
+  inline-size: 3.8rem;
+  block-size: 4px;
+  background: var(--ba-yellow);
+  transform: translateX(-50%);
+}
+
+html.ba .el-drawer__title {
+  font-size: 1.2rem;
+  color: var(--ba-ink);
+}
+
+html.ba .el-drawer__body {
+  flex: 1 1 auto;
+  min-block-size: 0;
+  padding: 1rem 1.25rem;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+html.ba .hmi-sheet.el-drawer {
+  border-start-start-radius: 16px;
+  border-start-end-radius: 16px;
+}
+
+html.ba .el-overlay {
+  background: rgba(0, 0, 0, 0.498);
+}
+
+html.ba .el-select-dropdown,
+html.ba .el-dropdown__popper,
+html.ba .el-popover {
+  border: 1px solid #bdd4e1;
+  border-radius: 6px;
+  background: #f3f6f7;
+  box-shadow: 0 8px 24px rgba(23, 43, 64, 0.2);
+}
+
+html.ba .el-select-dropdown__item {
+  color: var(--hmi-text-2);
+}
+
+html.ba .el-select-dropdown__item.is-hovering,
+html.ba .el-select-dropdown__item:hover {
+  background: #cff0fc;
+}
+
+html.ba .el-select-dropdown__item.is-selected {
+  color: var(--ba-navy);
+  font-weight: 700;
+}
+
+html.ba .el-dropdown-menu__item {
+  color: var(--hmi-text-2);
+}
+
+html.ba .el-dropdown-menu__item:hover {
+  background: #cff0fc;
+  color: var(--ba-navy);
+}
+
+html.ba .el-message {
+  border: 0;
+  border-inline-start: 5px solid var(--ba-cyan);
+  border-radius: 3px;
+  background: var(--ba-navy);
+  box-shadow: 0 4px 16px rgba(23, 43, 64, 0.3);
+}
+
+html.ba .el-message .el-message__content {
+  color: #ffffff;
+}
+
+html.ba .el-message .el-message__icon {
+  color: var(--ba-cyan);
+}
+
+html.ba .el-message--success {
+  border-inline-start-color: #46d68f;
+}
+
+html.ba .el-message--warning {
+  border-inline-start-color: var(--ba-yellow);
+}
+
+html.ba .el-message--error {
+  border-inline-start-color: #ff8a8a;
+}
+
+html.ba .el-message-box {
+  border-radius: 12px;
+  background: var(--ba-popup);
+}
+
+html.ba .el-message-box__header {
+  background: #eef3f4;
+  border-block-end: 2px solid #d7dfe2;
+}
+
+/* ───────── 标签、页签、分页、提示 ───────── */
+html.ba .el-tag {
+  border-color: #b9cfdd;
+  background: var(--ba-pale);
+  color: var(--ba-navy);
+  font-weight: 700;
+}
+
+html.ba .el-tag--success {
+  border-color: #a9d9bb;
+  background: var(--hmi-ok-soft);
+  color: var(--hmi-ok);
+}
+
+html.ba .el-tag--warning {
+  border-color: #ecc98d;
+  background: var(--hmi-warn-soft);
+  color: var(--hmi-warn);
+}
+
+html.ba .el-tag--danger,
+html.ba .el-tag--error {
+  border-color: #e6b1b1;
+  background: var(--hmi-danger-soft);
+  color: var(--hmi-danger);
+}
+
+html.ba .el-tag--info {
+  border-color: #c7d2e0;
+  background: #eef3f7;
+  color: var(--hmi-text-2);
+}
+
+html.ba .el-tabs__item {
+  color: var(--hmi-text-3);
+  font-weight: 600;
+}
+
+html.ba .el-tabs__item.is-active {
+  color: var(--ba-navy);
+  font-weight: 700;
+}
+
+html.ba .el-tabs__active-bar {
+  background: var(--ba-cyan);
+  block-size: 4px;
+}
+
+html.ba .el-tabs__nav-wrap::after {
+  background: #dce9f2;
+}
+
+html.ba .el-pagination {
+  --el-pagination-text-color: var(--hmi-text-2);
+  --el-pagination-hover-color: var(--ba-navy);
+}
+
+html.ba .el-pagination.is-background .el-pager li {
+  background: var(--ba-pale);
+  color: var(--ba-navy);
+  font-weight: 600;
+}
+
+html.ba .el-pagination.is-background .el-pager li.is-active {
+  background: var(--ba-cyan);
+  color: var(--ba-ink);
+  font-weight: 700;
+}
+
+html.ba .el-alert {
+  border: 1px solid #dce9f2;
+  border-radius: 6px;
+  background: var(--ba-paper);
+}
+
+html.ba .el-descriptions__label {
+  color: var(--ba-navy);
+  font-weight: 700;
+}
+
+html.ba .el-timeline-item__tail {
+  background: #dce9f2;
+}
+
+html.ba .el-empty__description p {
+  color: var(--hmi-text-3);
+}
+
+html.ba .el-tooltip__popper,
+html.ba .el-popper.is-dark {
+  border: 0;
+  background: var(--ba-navy);
+  color: #ffffff;
+}
+
+/* ───────── 诊断台 ───────── */
+/* 对话区透出 #app 的条纹背景；左右面板与输入区保留纸面底色 */
+html.ba .chat-page {
+  background: transparent;
+}
+
+html.ba .bubble-row.user {
+  border-color: transparent;
+  background: var(--ba-cyan);
+  color: var(--ba-ink);
+}
+
+/* 检索步骤与输入提示的脉冲光圈在蔚蓝档案外观下停用 */
+html.ba .tl-step:not(.done) .tl-dot,
+html.ba .typing {
+  animation: none;
+}
+
+/* 诊断卡里的预约入口是这张卡唯一的操作，按主操作（青蓝）渲染；
+   按钮底色只有青蓝/浅蓝/白/黄四种，语义色只走文字，卡片本身是白底，
+   白底加描边的按钮在这里读不出形状。type="warning" 在其他外观下不变。
+   尺寸按技能默认按钮：触控热区不低于 44px，小号只用于桌面密集区。 */
+html.ba .el-button.book-btn:not(:disabled):not(.is-disabled) {
+  --ba-button-fill: var(--ba-cyan);
+  min-block-size: 44px;
+  padding-block: 0.65rem;
+  padding-inline: 1.45rem;
+  font-size: inherit;
+  color: var(--ba-ink);
+}
+
+/* 设置页外观行：宽屏下四个选项保持一行，说明文字让出宽度 */
+@media (min-width: 561px) {
+  html.ba .theme-row .privacy-copy {
+    min-inline-size: 0;
+  }
+
+  html.ba .theme-row .el-radio-group {
+    flex: none;
+    flex-wrap: nowrap;
+  }
+}
+
+/* ───────── 点击光效宿主 ───────── */
+/* 整体压淡：只改宿主层的合成透明度，不改上游 ba-click-fx 引擎的视觉参数 */
+html.ba .ba-fx-host {
+  opacity: 0.5;
+}
+
+/* ───────── 减少动态效果 ───────── */
+@media (prefers-reduced-motion: reduce) {
+  html.ba #app::before,
+  html.ba #app::after {
+    animation: none;
+  }
+
+  html.ba .el-button {
+    transition: none;
+  }
+}

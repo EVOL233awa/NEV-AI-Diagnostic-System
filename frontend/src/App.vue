@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 import AppShell from './components/layout/AppShell.vue'
+import BaBootTransition from './components/BaBootTransition.vue'
 
 const route = useRoute()
 /** 登录页与打印报告不套应用壳；报告页自身负责浅色打印排版。 */
@@ -13,4 +14,5 @@ const chromeless = computed(() => Boolean(route.meta.public || route.meta.standa
   <AppShell v-else>
     <RouterView />
   </AppShell>
+  <BaBootTransition />
 </template>

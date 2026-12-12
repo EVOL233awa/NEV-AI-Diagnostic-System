@@ -5,7 +5,7 @@ import { ArrowDown, Menu, SwitchButton } from '@element-plus/icons-vue'
 import { fetchHealth } from '../../api/client'
 import { ROLE_LABELS, auth, logout } from '../../stores/auth'
 
-const props = defineProps<{ title: string; navOpen: boolean; showTitle?: boolean }>()
+const props = defineProps<{ title: string; navOpen: boolean }>()
 const emit = defineEmits<{ 'open-nav': [] }>()
 const router = useRouter()
 const online = ref<boolean | null>(null)
@@ -57,13 +57,8 @@ onBeforeUnmount(() => {
     </button>
 
     <div class="titles">
-      <template v-if="props.showTitle !== false">
-        <h1>{{ title }}</h1>
-        <span class="crumb">NEV DIAG / {{ roleLabel }}</span>
-      </template>
-      <nav v-else class="crumb" aria-label="面包屑">
-        <span>NEV DIAG</span><i aria-hidden="true">/</i><span>{{ roleLabel }}</span><i aria-hidden="true">/</i><b>{{ title }}</b>
-      </nav>
+      <h1>{{ title }}</h1>
+      <span class="crumb">NEV DIAG / {{ roleLabel }}</span>
     </div>
 
     <div class="right">
@@ -152,16 +147,6 @@ onBeforeUnmount(() => {
   font-size: var(--hmi-fs-1);
   letter-spacing: 0.04em;
   white-space: nowrap;
-}
-
-.crumb i {
-  font-style: normal;
-  opacity: 0.5;
-}
-
-.crumb b {
-  font-weight: 600;
-  color: var(--hmi-text-2);
 }
 
 .right {

@@ -1,12 +1,16 @@
 <script setup lang="ts">
-import { reactive, ref } from 'vue'
+import { computed, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useRouter } from 'vue-router'
 import { login } from '../api/client'
-import { applyUserTheme } from '../composables/useTheme'
+import { THEME_OPTIONS, applyUserTheme, setTheme, useTheme } from '../composables/useTheme'
+import { playBaBoot } from '../composables/useBaBoot'
 import { setAuth } from '../stores/auth'
+import brandLogo from '../assets/ba/brand/nev-diag-logo.png'
 
 const router = useRouter()
+const { theme, resolved, explicitChoice } = useTheme()
+const isBa = computed(() => resolved.value === 'ba')
 
 const form = reactive({
   username: '',
@@ -15,6 +19,11 @@ const form = reactive({
 const loading = ref(false)
 const errorText = ref('')
 
+function onThemePick(value: string | number | boolean): void {
+  const option = THEME_OPTIONS.find((item) => item.value === value)
+  if (option) void setTheme(option.value)
+}
+
 async function onSubmit(): Promise<void> {
   if (!form.username.trim() || !form.password) {
     errorText.value = '请输入账号与密码'
@@ -22,12 +31,14 @@ async function onSubmit(): Promise<void> {
   }
   loading.value = true
   errorText.value = ''
+  let welcome: string
   try {
     const resp = await login(form.username.trim(), form.password)
     setAuth(resp.token, resp.user)
-    applyUserTheme(resp.user.theme)
-    ElMessage.success(`欢迎，${resp.user.display_name}`)
-    router.push({ name: 'home' })
+    // 本地已有主动选过的外观时以它为准并写回账号，否则沿用账号里保存的偏好
+    if (explicitChoice.value) await setTheme(theme.value)
+    else applyUserTheme(resp.user.theme)
+    welcome = `欢迎，${resp.user.display_name}`
   } catch (err: unknown) {
     const resp = (err as { response?: { status?: number; data?: { detail?: string } } }).response
     if (resp?.status === 401) {
@@ -39,6 +50,23 @@ async function onSubmit(): Promise<void> {
       errorText.value = '无法连接服务器，请确认后端已启动'
     }
     ElMessage.error(errorText.value)
+    loading.value = false
+    return
+  }
+
+  try {
+    const goHome = () => router.push({ name: 'home' })
+    // 蔚蓝档案外观下先转场再提示欢迎语，避免消息浮在幕板上
+    if (isBa.value) {
+      await playBaBoot(goHome)
+      ElMessage.success(welcome)
+    } else {
+      ElMessage.success(welcome)
+      await goHome()
+    }
+  } catch {
+    errorText.value = '进入工作区失败，请刷新页面重试'
+    ElMessage.error(errorText.value)
   } finally {
     loading.value = false
   }
@@ -46,8 +74,8 @@ async function onSubmit(): Promise<void> {
 </script>
 
 <template>
-  <main class="login-page">
-    <section class="intro">
+  <main class="login-page" :class="{ 'is-ba': isBa }">
+    <section v-if="!isBa" class="intro">
       <div class="intro-grid" aria-hidden="true"></div>
       <svg class="line-car" viewBox="0 0 640 300" fill="none" aria-hidden="true">
         <path d="M64 208 112 108h416l48 100" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
@@ -67,7 +95,7 @@ async function onSubmit(): Promise<void> {
               <path d="M4.5 20.5h23v4.2a1.3 1.3 0 0 1-1.3 1.3h-2.6a1.3 1.3 0 0 1-1.3-1.3v-1.2H10.7v1.2a1.3 1.3 0 0 1-1.3 1.3H6.8a1.3 1.3 0 0 1-1.3-1.3v-4.2Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" />
             </svg>
           </span>
-          <span class="logo-text">NEV DIAG <small>2.1</small></span>
+          <span class="logo-text">NEV DIAG <small>2.2.0</small></span>
         </div>
         <h1>新能源汽车<br />AI 智能诊断系统</h1>
         <p class="lede">多轮问诊 · 知识库与网页取证 · 到店闭环</p>
@@ -80,7 +108,13 @@ async function onSubmit(): Promise<void> {
     </section>
 
     <section class="panel">
-      <h1 class="mobile-brand">NEV DIAG <small>2.1</small></h1>
+      <header v-if="isBa" class="ba-brand">
+        <img class="ba-brand__logo" :src="brandLogo" alt="NEV DIAG" width="378" height="199" />
+        <h1>新能源汽车 AI 智能诊断系统</h1>
+        <p class="lede">多轮问诊 · 知识库与网页取证 · 到店闭环</p>
+      </header>
+      <h1 v-else class="mobile-brand">NEV DIAG <small>2.2.0</small></h1>
+
       <div class="login-card hmi-card">
         <div class="card-head">
           <h2>登录</h2>
@@ -113,6 +147,20 @@ async function onSubmit(): Promise<void> {
             登 录
           </el-button>
         </el-form>
+
+        <div class="appearance">
+          <span id="appearance-label" class="appearance-label">外观</span>
+          <el-radio-group
+            :model-value="theme"
+            size="small"
+            aria-labelledby="appearance-label"
+            @change="onThemePick"
+          >
+            <el-radio-button v-for="option in THEME_OPTIONS" :key="option.value" :value="option.value">
+              {{ option.label }}
+            </el-radio-button>
+          </el-radio-group>
+        </div>
 
         <p class="foot">登录即表示同意遵守门店数据与隐私管理规范</p>
       </div>
@@ -299,11 +347,97 @@ html.light .roles li {
   font-size: var(--hmi-fs-2);
 }
 
+.appearance {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.6rem;
+  margin-block-start: 1rem;
+  padding-block-start: 0.9rem;
+  border-block-start: 1px solid var(--hmi-line-soft);
+}
+
+.appearance-label {
+  color: var(--hmi-text-3);
+  font-size: var(--hmi-fs-2);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.appearance .el-radio-group {
+  max-inline-size: 100%;
+  overflow-x: auto;
+}
+
 .foot {
   margin-block-start: 1rem;
   color: var(--hmi-text-3);
   font-size: var(--hmi-fs-1);
   text-align: center;
+}
+
+/* 蔚蓝档案外观：单列居中；背景、卡片与按钮由 html.ba 主题层提供 */
+.login-page.is-ba {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.login-page.is-ba .panel {
+  flex-direction: column;
+  gap: 1.2rem;
+  padding-block: clamp(1.25rem, 4vw, 2.5rem);
+  padding-block-end: max(clamp(1.25rem, 4vw, 2.5rem), env(safe-area-inset-bottom, 0px));
+  background: transparent;
+}
+
+.ba-brand {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.55rem;
+  text-align: center;
+}
+
+.ba-brand__logo {
+  inline-size: min(340px, 72vw);
+  block-size: auto;
+}
+
+.ba-brand h1 {
+  position: relative;
+  padding-block-end: 0.5rem;
+  font-family: var(--ba-title-font);
+  font-size: clamp(1.3rem, 3.4vw, 1.9rem);
+  letter-spacing: -0.02em;
+  color: var(--ba-ink);
+}
+
+.ba-brand h1::after {
+  content: '';
+  position: absolute;
+  inset-inline-start: 50%;
+  inset-block-end: 0;
+  inline-size: 4.5rem;
+  block-size: 4px;
+  background: var(--ba-yellow);
+  transform: translateX(-50%);
+}
+
+.ba-brand .lede {
+  margin: 0;
+  color: var(--hmi-text-2);
+  font-size: var(--hmi-fs-3);
+}
+
+.login-page.is-ba .login-card {
+  max-inline-size: 440px;
+}
+
+.login-page.is-ba .appearance-label {
+  color: var(--ba-navy);
+}
+
+.login-page.is-ba .error {
+  color: #913333;
 }
 
 @media (max-width: 900px) {

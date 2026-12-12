@@ -4,12 +4,13 @@ import { ElMessage } from 'element-plus'
 import { updatePrivacy } from '../api/client'
 import PageHeader from '../components/layout/PageHeader.vue'
 import StatusChip from '../components/StatusChip.vue'
-import { useTheme } from '../composables/useTheme'
+import { THEME_OPTIONS, useTheme } from '../composables/useTheme'
+import { playBaBoot } from '../composables/useBaBoot'
 import { ROLE_LABELS, auth, patchStoredUser } from '../stores/auth'
 
 const isOwner = computed(() => auth.user?.role === 'owner')
 const staffSharing = ref(auth.user?.privacy_share_dialog ?? true)
-const { theme, setTheme } = useTheme()
+const { theme, resolved, setTheme } = useTheme()
 
 async function onStaffPrivacyChange(value: boolean): Promise<void> {
   const prev = !value
@@ -24,10 +25,22 @@ async function onStaffPrivacyChange(value: boolean): Promise<void> {
   }
 }
 
-function onThemeChange(value: string | number | boolean): void {
-  if (value === 'system' || value === 'light' || value === 'dark') {
-    void setTheme(value)
+async function onThemeChange(value: string | number | boolean): Promise<void> {
+  const option = THEME_OPTIONS.find((item) => item.value === value)
+  if (!option) return
+  // 切到蔚蓝档案时先让什亭之匣幕板盖住，揭开时已是新外观，停留在当前页面
+  if (option.value === 'ba' && resolved.value !== 'ba') {
+    try {
+      await playBaBoot(() => {
+        void setTheme('ba')
+      })
+    } catch {
+      // 转场脚本加载失败时仍要完成切换
+      await setTheme('ba')
+    }
+    return
   }
+  await setTheme(option.value)
 }
 
 const pwd = reactive({ old: '', new1: '', new2: '' })
@@ -117,12 +130,12 @@ function extractError(e: unknown): string {
       <div class="privacy-row theme-row">
         <div class="privacy-copy">
           <p class="label">界面主题</p>
-          <p class="desc">默认跟随系统外观自动切换；也可固定为浅色或深色，偏好随账号保存。</p>
+          <p class="desc">默认跟随系统外观自动切换；也可固定为浅色、深色或蔚蓝档案，偏好随账号保存。</p>
         </div>
         <el-radio-group :model-value="theme" aria-label="界面主题" @change="onThemeChange">
-          <el-radio-button value="system">跟随系统</el-radio-button>
-          <el-radio-button value="light">浅色</el-radio-button>
-          <el-radio-button value="dark">深色</el-radio-button>
+          <el-radio-button v-for="option in THEME_OPTIONS" :key="option.value" :value="option.value">
+            {{ option.label }}
+          </el-radio-button>
         </el-radio-group>
       </div>
     </section>
