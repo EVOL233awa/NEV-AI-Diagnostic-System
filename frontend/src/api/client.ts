@@ -576,7 +576,10 @@ export interface RerankView {
   url: string
   model: string
   score_threshold: number
+  /** 含「回落到 embedding_key」的情况 */
   has_key: boolean
+  /** 重排自己的 Key 是否已配置 */
+  own_has_key: boolean
   key_masked: string
 }
 
@@ -746,14 +749,14 @@ export async function testSearchProvider(provider?: SearchProviderName): Promise
   return data
 }
 
-export async function changeSuperadminPassword(newPassword: string): Promise<{
+export async function changeSuperadminPassword(currentPassword: string, newPassword: string): Promise<{
   ok: boolean
   password_source: PasswordSource
   warning: string | null
 }> {
   const { data } = await http.put<{ ok: boolean; password_source: PasswordSource; warning: string | null }>(
     '/api/superadmin/password',
-    { new_password: newPassword },
+    { current_password: currentPassword, new_password: newPassword },
   )
   return data
 }

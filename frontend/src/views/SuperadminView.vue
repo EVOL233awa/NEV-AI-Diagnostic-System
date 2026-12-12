@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   changeSuperadminPassword,
   fetchHealth,
@@ -17,6 +17,7 @@ import {
   type SearchProviderName,
   type SlotTestResult,
   type SuperadminConfig,
+  type SuperadminConfigPayload,
 } from '../api/client'
 import PageHeader from '../components/layout/PageHeader.vue'
 
@@ -61,6 +62,81 @@ const newKeys = reactive({
   asrDeepseek: '',
   asrOpenai: '',
 })
+
+// 清除已配置的 Key：后端只认显式 '__clear__'，留空一律是「保持原值」
+const CLEAR_KEY = '__clear__'
+type KeySlot =
+  | 'main' | 'aux' | 'embedding' | 'rerank'
+  | 'searchDeepseek' | 'searchTavily' | 'searchCustom'
+  | 'asrDeepseek' | 'asrOpenai'
+
+const KEY_LABELS: Record<KeySlot, string> = {
+  main: '主对话 Key',
+  aux: '辅助任务 Key',
+  embedding: '嵌入 API Key',
+  rerank: '重排 API Key',
+  searchDeepseek: 'DeepSeek 搜索 Key',
+  searchTavily: 'Tavily Key',
+  searchCustom: '自定义搜索 Key',
+  asrDeepseek: 'DeepSeek 语音 Key',
+  asrOpenai: 'OpenAI 兼容语音 Key',
+}
+
+const clearing = ref<KeySlot | null>(null)
+
+function keyConfigured(slot: KeySlot): boolean {
+  const data = cfg.value
+  if (!data) return false
+  switch (slot) {
+    case 'main': return data.providers.main.has_key
+    case 'aux': return data.providers.main.aux_has_key
+    case 'embedding': return data.providers.embedding.has_key
+    // 重排的 has_key 含「回落到嵌入 Key」，只有自己的 Key 才给清除入口
+    case 'rerank': return data.providers.rerank.own_has_key
+    case 'searchDeepseek': return data.search.deepseek.has_key
+    case 'searchTavily': return data.search.tavily.has_key
+    case 'searchCustom': return data.search.custom.has_key
+    case 'asrDeepseek': return data.asr.deepseek.has_key
+    case 'asrOpenai': return data.asr.openai.has_key
+  }
+}
+
+function clearPayload(slot: KeySlot): SuperadminConfigPayload {
+  switch (slot) {
+    case 'main': return { providers: { main: { api_key: CLEAR_KEY } } }
+    case 'aux': return { providers: { main: { aux_key: CLEAR_KEY } } }
+    case 'embedding': return { providers: { embedding: { api_key: CLEAR_KEY } } }
+    case 'rerank': return { providers: { rerank: { api_key: CLEAR_KEY } } }
+    case 'searchDeepseek': return { search: { deepseek: { api_key: CLEAR_KEY } } }
+    case 'searchTavily': return { search: { tavily: { api_key: CLEAR_KEY } } }
+    case 'searchCustom': return { search: { custom: { api_key: CLEAR_KEY } } }
+    case 'asrDeepseek': return { asr: { deepseek: { api_key: CLEAR_KEY } } }
+    case 'asrOpenai': return { asr: { openai: { api_key: CLEAR_KEY } } }
+  }
+}
+
+async function clearKey(slot: KeySlot): Promise<void> {
+  const label = KEY_LABELS[slot]
+  try {
+    await ElMessageBox.confirm(
+      `清除后「${label}」立即失效，相关功能会停用或回退，直到重新填写。`,
+      '清除已配置的 Key？',
+      { type: 'warning', confirmButtonText: '清除', cancelButtonText: '取消' },
+    )
+  } catch {
+    return // 取消
+  }
+  clearing.value = slot
+  try {
+    await saveSuperadminConfig(clearPayload(slot))
+    fillForm(await fetchSuperadminConfig())
+    ElMessage.success(`已清除「${label}」`)
+  } catch (e) {
+    ElMessage.error(extractError(e))
+  } finally {
+    clearing.value = null
+  }
+}
 
 const providers = reactive({
   main: { base_url: '', model: '' },
@@ -109,6 +185,7 @@ const agent = reactive<AgentParams>({
   extract_input_chars: 800,
 })
 
+const currentPassword = ref('')
 const newPassword = ref('')
 const confirmPassword = ref('')
 const passwordSaving = ref(false)
@@ -335,6 +412,10 @@ async function testSearch(provider?: SearchProviderName): Promise<void> {
 }
 
 async function savePassword(): Promise<void> {
+  if (!currentPassword.value) {
+    ElMessage.error('请输入当前密码')
+    return
+  }
   if (newPassword.value.length < 8) {
     ElMessage.error('新密码至少 8 位，且须同时包含字母和数字')
     return
@@ -345,7 +426,8 @@ async function savePassword(): Promise<void> {
   }
   passwordSaving.value = true
   try {
-    const result = await changeSuperadminPassword(newPassword.value)
+    const result = await changeSuperadminPassword(currentPassword.value, newPassword.value)
+    currentPassword.value = ''
     newPassword.value = ''
     confirmPassword.value = ''
     fillForm(await fetchSuperadminConfig())
@@ -422,20 +504,26 @@ function testText(result: SlotTestResult | null): string {
             <el-input v-model="providers.main.model" placeholder="deepseek-chat" />
           </el-form-item>
           <el-form-item label="主对话 Key">
-            <el-input
-              v-model="newKeys.main"
-              type="password"
-              show-password
-              :placeholder="keyPlaceholder(cfg!.providers.main.has_key, cfg!.providers.main.key_masked)"
-            />
+            <div class="key-row">
+              <el-input
+                v-model="newKeys.main"
+                type="password"
+                show-password
+                :placeholder="keyPlaceholder(cfg!.providers.main.has_key, cfg!.providers.main.key_masked)"
+              />
+              <el-button v-if="keyConfigured('main')" size="small" :loading="clearing === 'main'" @click="clearKey('main')">清除</el-button>
+            </div>
           </el-form-item>
           <el-form-item label="辅助任务 Key">
-            <el-input
-              v-model="newKeys.aux"
-              type="password"
-              show-password
-              :placeholder="keyPlaceholder(cfg!.providers.main.aux_has_key, cfg!.providers.main.aux_key_masked)"
-            />
+            <div class="key-row">
+              <el-input
+                v-model="newKeys.aux"
+                type="password"
+                show-password
+                :placeholder="keyPlaceholder(cfg!.providers.main.aux_has_key, cfg!.providers.main.aux_key_masked)"
+              />
+              <el-button v-if="keyConfigured('aux')" size="small" :loading="clearing === 'aux'" @click="clearKey('aux')">清除</el-button>
+            </div>
           </el-form-item>
         </el-form>
         <div class="slot-actions">
@@ -456,12 +544,15 @@ function testText(result: SlotTestResult | null): string {
             <el-input v-model="providers.embedding.model" placeholder="BAAI/bge-m3" />
           </el-form-item>
           <el-form-item label="API Key">
-            <el-input
-              v-model="newKeys.embedding"
-              type="password"
-              show-password
-              :placeholder="keyPlaceholder(cfg!.providers.embedding.has_key, cfg!.providers.embedding.key_masked)"
-            />
+            <div class="key-row">
+              <el-input
+                v-model="newKeys.embedding"
+                type="password"
+                show-password
+                :placeholder="keyPlaceholder(cfg!.providers.embedding.has_key, cfg!.providers.embedding.key_masked)"
+              />
+              <el-button v-if="keyConfigured('embedding')" size="small" :loading="clearing === 'embedding'" @click="clearKey('embedding')">清除</el-button>
+            </div>
           </el-form-item>
         </el-form>
         <div class="slot-actions">
@@ -483,12 +574,15 @@ function testText(result: SlotTestResult | null): string {
             <el-input v-model="providers.rerank.model" placeholder="BAAI/bge-reranker-v2-m3" />
           </el-form-item>
           <el-form-item label="API Key">
-            <el-input
-              v-model="newKeys.rerank"
-              type="password"
-              show-password
-              :placeholder="keyPlaceholder(cfg!.providers.rerank.has_key, cfg!.providers.rerank.key_masked)"
-            />
+            <div class="key-row">
+              <el-input
+                v-model="newKeys.rerank"
+                type="password"
+                show-password
+                :placeholder="keyPlaceholder(cfg!.providers.rerank.has_key, cfg!.providers.rerank.key_masked)"
+              />
+              <el-button v-if="keyConfigured('rerank')" size="small" :loading="clearing === 'rerank'" @click="clearKey('rerank')">清除</el-button>
+            </div>
           </el-form-item>
           <el-form-item label="分数阈值（0=纯排序）">
             <el-input-number v-model="providers.rerank.score_threshold" :min="0" :max="1" :step="0.05" :precision="2" />
@@ -521,8 +615,8 @@ function testText(result: SlotTestResult | null): string {
             <el-switch v-model="search.fallback_on_empty" />
           </el-form-item>
           <el-form-item label="结果条数 / 正文上限">
-            <el-input-number v-model="search.count" :min="1" :max="10" />
-            <el-input-number v-model="search.content_max_chars" :min="200" :max="8000" :step="100" class="ml8" />
+            <el-input-number v-model="search.count" :min="1" :max="10" aria-label="结果条数" />
+            <el-input-number v-model="search.content_max_chars" :min="200" :max="8000" :step="100" class="ml8" aria-label="正文上限（字符）" />
           </el-form-item>
         </el-form>
 
@@ -533,12 +627,15 @@ function testText(result: SlotTestResult | null): string {
             <el-input v-model="search.deepseek.base_url" placeholder="https://api.deepseek.com（非官方地址时必须单独填 Key）" />
           </el-form-item>
           <el-form-item label="API Key">
-            <el-input
-              v-model="newKeys.searchDeepseek"
-              type="password"
-              show-password
-              :placeholder="keyPlaceholder(cfg!.search.deepseek.has_key, cfg!.search.deepseek.key_masked)"
-            />
+            <div class="key-row">
+              <el-input
+                v-model="newKeys.searchDeepseek"
+                type="password"
+                show-password
+                :placeholder="keyPlaceholder(cfg!.search.deepseek.has_key, cfg!.search.deepseek.key_masked)"
+              />
+              <el-button v-if="keyConfigured('searchDeepseek')" size="small" :loading="clearing === 'searchDeepseek'" @click="clearKey('searchDeepseek')">清除</el-button>
+            </div>
           </el-form-item>
           <el-form-item label="返回正文">
             <el-switch v-model="search.deepseek.need_content" />
@@ -555,12 +652,15 @@ function testText(result: SlotTestResult | null): string {
         <h4 class="slot-title">Tavily</h4>
         <el-form label-width="170px" class="grid-form">
           <el-form-item label="API Key">
-            <el-input
-              v-model="newKeys.searchTavily"
-              type="password"
-              show-password
-              :placeholder="keyPlaceholder(cfg!.search.tavily.has_key, cfg!.search.tavily.key_masked)"
-            />
+            <div class="key-row">
+              <el-input
+                v-model="newKeys.searchTavily"
+                type="password"
+                show-password
+                :placeholder="keyPlaceholder(cfg!.search.tavily.has_key, cfg!.search.tavily.key_masked)"
+              />
+              <el-button v-if="keyConfigured('searchTavily')" size="small" :loading="clearing === 'searchTavily'" @click="clearKey('searchTavily')">清除</el-button>
+            </div>
           </el-form-item>
           <el-form-item label="检索深度">
             <el-select v-model="search.tavily.search_depth" class="w220">
@@ -569,8 +669,8 @@ function testText(result: SlotTestResult | null): string {
             </el-select>
           </el-form-item>
           <el-form-item label="最大条数 / 超时">
-            <el-input-number v-model="search.tavily.max_results" :min="1" :max="10" />
-            <el-input-number v-model="search.tavily.timeout" :min="1" :max="300" class="ml8" />
+            <el-input-number v-model="search.tavily.max_results" :min="1" :max="10" aria-label="最大条数" />
+            <el-input-number v-model="search.tavily.timeout" :min="1" :max="300" class="ml8" aria-label="超时（秒）" />
           </el-form-item>
         </el-form>
 
@@ -581,12 +681,15 @@ function testText(result: SlotTestResult | null): string {
             <el-input v-model="search.custom.base_url" placeholder="https://your-search.example/api/search" />
           </el-form-item>
           <el-form-item label="API Key">
-            <el-input
-              v-model="newKeys.searchCustom"
-              type="password"
-              show-password
-              :placeholder="keyPlaceholder(cfg!.search.custom.has_key, cfg!.search.custom.key_masked)"
-            />
+            <div class="key-row">
+              <el-input
+                v-model="newKeys.searchCustom"
+                type="password"
+                show-password
+                :placeholder="keyPlaceholder(cfg!.search.custom.has_key, cfg!.search.custom.key_masked)"
+              />
+              <el-button v-if="keyConfigured('searchCustom')" size="small" :loading="clearing === 'searchCustom'" @click="clearKey('searchCustom')">清除</el-button>
+            </div>
           </el-form-item>
           <el-form-item label="超时（秒）">
             <el-input-number v-model="search.custom.timeout" :min="1" :max="300" />
@@ -635,12 +738,15 @@ function testText(result: SlotTestResult | null): string {
             <el-input v-model="asr.deepseek.base_url" placeholder="https://api.deepseek.com" />
           </el-form-item>
           <el-form-item label="API Key">
-            <el-input
-              v-model="newKeys.asrDeepseek"
-              type="password"
-              show-password
-              :placeholder="keyPlaceholder(cfg!.asr.deepseek.has_key, cfg!.asr.deepseek.key_masked)"
-            />
+            <div class="key-row">
+              <el-input
+                v-model="newKeys.asrDeepseek"
+                type="password"
+                show-password
+                :placeholder="keyPlaceholder(cfg!.asr.deepseek.has_key, cfg!.asr.deepseek.key_masked)"
+              />
+              <el-button v-if="keyConfigured('asrDeepseek')" size="small" :loading="clearing === 'asrDeepseek'" @click="clearKey('asrDeepseek')">清除</el-button>
+            </div>
           </el-form-item>
           <el-form-item label="超时（秒）">
             <el-input-number v-model="asr.deepseek.timeout" :min="1" :max="300" />
@@ -657,12 +763,15 @@ function testText(result: SlotTestResult | null): string {
             <el-input v-model="asr.openai.model" placeholder="whisper-1" />
           </el-form-item>
           <el-form-item label="API Key">
-            <el-input
-              v-model="newKeys.asrOpenai"
-              type="password"
-              show-password
-              :placeholder="keyPlaceholder(cfg!.asr.openai.has_key, cfg!.asr.openai.key_masked)"
-            />
+            <div class="key-row">
+              <el-input
+                v-model="newKeys.asrOpenai"
+                type="password"
+                show-password
+                :placeholder="keyPlaceholder(cfg!.asr.openai.has_key, cfg!.asr.openai.key_masked)"
+              />
+              <el-button v-if="keyConfigured('asrOpenai')" size="small" :loading="clearing === 'asrOpenai'" @click="clearKey('asrOpenai')">清除</el-button>
+            </div>
           </el-form-item>
           <el-form-item label="超时（秒）">
             <el-input-number v-model="asr.openai.timeout" :min="1" :max="300" />
@@ -695,27 +804,27 @@ function testText(result: SlotTestResult | null): string {
 
         <div class="param-grid">
           <div class="param">
-            <el-input-number v-model="agent.max_tool_rounds" :min="1" :max="20" />
+            <el-input-number v-model="agent.max_tool_rounds" :min="1" :max="20" aria-label="单轮最大工具调用轮数" />
             <div class="param-name">单轮最大工具调用轮数</div>
             <div class="param-desc">一次用户消息内允许的「模型 → 工具 → 模型」循环上限，超出后强制基于已有证据收束结论。</div>
           </div>
           <div class="param">
-            <el-input-number v-model="agent.max_ask_user" :min="0" :max="10" />
+            <el-input-number v-model="agent.max_ask_user" :min="0" :max="10" aria-label="单轮追问上限" />
             <div class="param-name">单轮追问上限</div>
             <div class="param-desc">单轮 ask_user 提问次数上限，超出后不再追问、缺失信息列入待确认清单。</div>
           </div>
           <div class="param">
-            <el-input-number v-model="agent.max_tokens" :min="256" :max="32000" :step="128" />
+            <el-input-number v-model="agent.max_tokens" :min="256" :max="32000" :step="128" aria-label="单次回复 token 上限" />
             <div class="param-name">单次回复 token 上限</div>
             <div class="param-desc">主模型单次回复的 max_tokens。</div>
           </div>
           <div class="param">
-            <el-input-number v-model="agent.temperature" :min="0" :max="2" :step="0.1" />
+            <el-input-number v-model="agent.temperature" :min="0" :max="2" :step="0.1" aria-label="采样温度" />
             <div class="param-name">采样温度</div>
             <div class="param-desc">调低更稳定，调高更多样；诊断场景建议 0.2~0.8。</div>
           </div>
           <div class="param">
-            <el-input-number v-model="agent.tool_result_max_chars" :min="500" :max="30000" :step="500" />
+            <el-input-number v-model="agent.tool_result_max_chars" :min="500" :max="30000" :step="500" aria-label="工具结果截断（字符）" />
             <div class="param-name">工具结果截断（字符）</div>
             <div class="param-desc">单条工具结果送入模型的字符预算，防单次检索撑爆上下文。</div>
           </div>
@@ -725,22 +834,22 @@ function testText(result: SlotTestResult | null): string {
 
         <div class="param-grid">
           <div class="param">
-            <el-input-number v-model="agent.compress_max_rounds" :min="2" :max="100" />
+            <el-input-number v-model="agent.compress_max_rounds" :min="2" :max="100" aria-label="上下文压缩：保留轮数" />
             <div class="param-name">上下文压缩：保留轮数</div>
             <div class="param-desc">阀门一：超过该轮数的最早对话被移出上下文（原文仍在库里，可回看）。</div>
           </div>
           <div class="param">
-            <el-input-number v-model="agent.compress_token_budget" :min="4000" :max="200000" :step="1000" />
+            <el-input-number v-model="agent.compress_token_budget" :min="4000" :max="200000" :step="1000" aria-label="上下文压缩：token 预算" />
             <div class="param-name">上下文压缩：token 预算</div>
             <div class="param-desc">阀门二：估算超预算时把较早轮次摘要为「前情摘要」。</div>
           </div>
           <div class="param">
-            <el-input-number v-model="agent.compress_min_keep_rounds" :min="1" :max="20" />
+            <el-input-number v-model="agent.compress_min_keep_rounds" :min="1" :max="20" aria-label="压缩最少保留轮数" />
             <div class="param-name">压缩最少保留轮数</div>
             <div class="param-desc">阀门二触发时至少保留的最近轮数。</div>
           </div>
           <div class="param">
-            <el-input-number v-model="agent.summary_max_chars" :min="200" :max="4000" :step="100" />
+            <el-input-number v-model="agent.summary_max_chars" :min="200" :max="4000" :step="100" aria-label="前情摘要字数上限" />
             <div class="param-name">前情摘要字数上限</div>
             <div class="param-desc">压缩摘要的长度约束（越小越省 token，越大保真越多）。</div>
           </div>
@@ -750,27 +859,27 @@ function testText(result: SlotTestResult | null): string {
 
         <div class="param-grid">
           <div class="param">
-            <el-input-number v-model="agent.title_temperature" :min="0" :max="2" :step="0.1" :precision="1" />
+            <el-input-number v-model="agent.title_temperature" :min="0" :max="2" :step="0.1" :precision="1" aria-label="标题生成温度" />
             <div class="param-name">标题生成温度</div>
           </div>
           <div class="param">
-            <el-input-number v-model="agent.title_max_tokens" :min="16" :max="512" :step="16" />
+            <el-input-number v-model="agent.title_max_tokens" :min="16" :max="512" :step="16" aria-label="标题 token 上限" />
             <div class="param-name">标题 token 上限</div>
           </div>
           <div class="param">
-            <el-input-number v-model="agent.title_input_chars" :min="50" :max="2000" :step="50" />
+            <el-input-number v-model="agent.title_input_chars" :min="50" :max="2000" :step="50" aria-label="标题输入截断（字符）" />
             <div class="param-name">标题输入截断（字符）</div>
           </div>
           <div class="param">
-            <el-input-number v-model="agent.extract_temperature" :min="0" :max="2" :step="0.1" :precision="1" />
+            <el-input-number v-model="agent.extract_temperature" :min="0" :max="2" :step="0.1" :precision="1" aria-label="状态卡抽取温度" />
             <div class="param-name">状态卡抽取温度</div>
           </div>
           <div class="param">
-            <el-input-number v-model="agent.extract_max_tokens" :min="50" :max="2000" :step="50" />
+            <el-input-number v-model="agent.extract_max_tokens" :min="50" :max="2000" :step="50" aria-label="抽取 token 上限" />
             <div class="param-name">抽取 token 上限</div>
           </div>
           <div class="param">
-            <el-input-number v-model="agent.extract_input_chars" :min="100" :max="8000" :step="100" />
+            <el-input-number v-model="agent.extract_input_chars" :min="100" :max="8000" :step="100" aria-label="抽取输入截断（字符）" />
             <div class="param-name">抽取输入截断（字符）</div>
           </div>
         </div>
@@ -778,7 +887,7 @@ function testText(result: SlotTestResult | null): string {
         <el-divider />
 
         <div class="switch-row">
-          <el-switch v-model="agent.force_first_round_search" />
+          <el-switch v-model="agent.force_first_round_search" aria-label="首轮强制检索（实验性）" />
           <div>
             <div class="param-name">首轮强制检索（实验性）</div>
             <div class="param-desc">
@@ -796,6 +905,9 @@ function testText(result: SlotTestResult | null): string {
           不会返回前端；启动时打印到后端终端窗口。
         </p>
         <el-form label-width="140px" class="grid-form">
+          <el-form-item label="当前密码">
+            <el-input v-model="currentPassword" type="password" show-password placeholder="输入当前登录密码以确认" />
+          </el-form-item>
           <el-form-item label="新密码">
             <el-input v-model="newPassword" type="password" show-password placeholder="至少 8 位，字母+数字，不能含 superadmin" />
           </el-form-item>
@@ -885,6 +997,19 @@ function testText(result: SlotTestResult | null): string {
 
 .grid-form {
   max-width: 640px;
+}
+
+/* Key 输入框与「清除」按钮并排：按钮只在已配置该 Key 时出现 */
+.key-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  inline-size: 100%;
+}
+
+.key-row .el-input {
+  flex: 1;
+  min-inline-size: 0;
 }
 
 .param-grid {

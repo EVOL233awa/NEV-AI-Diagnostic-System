@@ -5,7 +5,7 @@
   （provider/embedder/搜索/ASR/压缩/循环参数均为每次调用实时读取；server/security 除外）。
 - 密钥单向模糊：GET 只回掩码，PUT 留空/缺省 = 保持原值，显式 "__clear__" 才清除。
 - 全部接口 require_roles("superadmin")；admin 不可见（admin_users 已隔离）。
-- superadmin 密码来源（env/config/generated）只读展示；修改密码走 PUT /password。
+- superadmin 密码来源（env/config/generated）只读展示；修改密码走 PUT /password（需校验当前密码）。
 """
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ from copy import deepcopy
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
 from backend.api.deps import DbSession, require_roles
@@ -32,7 +33,7 @@ from backend.config import (
 from backend.core.providers.llm import get_aux_provider, get_main_provider
 from backend.db.models import AuditLog, User
 from backend.rag.reranker import rerank_api
-from backend.security import hash_password
+from backend.security import hash_password, verify_password
 from backend.seed.seed import SUPERADMIN_ENV_VAR, SUPERADMIN_USERNAME
 
 router = APIRouter(prefix="/api/superadmin", tags=["superadmin"])
@@ -174,6 +175,7 @@ class SearchTestIn(BaseModel):
 
 
 class PasswordIn(BaseModel):
+    current_password: str = Field(min_length=1, max_length=128)
     new_password: str = Field(min_length=8, max_length=128)
 
 
@@ -208,7 +210,9 @@ def _provider_view() -> dict[str, Any]:
             "url": str(lm.get("rerank_url", "")),
             "model": str(lm.get("rerank_model", "")),
             "score_threshold": float(lm.get("rerank_score_threshold") or 0.0),
+            # has_key 含「回落到 embedding_key」的情况；own_has_key 才是重排自己的 Key
             "has_key": bool(lm.get("rerank_key") or lm.get("embedding_key")),
+            "own_has_key": bool(lm.get("rerank_key")),
             "key_masked": _mask(str(lm.get("rerank_key") or lm.get("embedding_key") or "")),
         },
     }
@@ -558,7 +562,9 @@ def update_config(body: ConfigIn, db: DbSession, user: User = Depends(require_ro
 
 @router.put("/password")
 def update_password(body: PasswordIn, db: DbSession, user: User = Depends(require_roles("superadmin"))) -> dict:
-    """修改 superadmin 固定密码：同步 DB 哈希与 config 明文，并写审计。"""
+    """修改 superadmin 固定密码：先校验当前密码，再同步 DB 哈希与 config 明文，并写审计。"""
+    if not verify_password(body.current_password, user.password_hash):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "当前密码不正确")
     ensure_password_strength(body.new_password, SUPERADMIN_USERNAME)
     with CONFIG_WRITE_LOCK:
         snapshot = deepcopy(settings.raw)
@@ -615,7 +621,8 @@ async def test_slot(body: TestIn, user: User = Depends(require_roles("superadmin
 
         embedder = Embedder()
         try:
-            vectors = embedder.embed(["连通性测试"])
+            # embed 是同步 HTTP 调用，放线程池里跑，否则测试期间会卡住整个事件循环
+            vectors = await run_in_threadpool(embedder.embed, ["连通性测试"])
         except Exception as exc:  # noqa: BLE001
             return {"ok": False, "slot": body.slot, "error": str(exc), "latency_ms": _elapsed_ms(started)}
         return {
@@ -632,7 +639,8 @@ async def test_slot(body: TestIn, user: User = Depends(require_roles("superadmin
         model = str(lm.get("rerank_model") or "")
         api_key = str(lm.get("rerank_key") or lm.get("embedding_key") or "")
         try:
-            ranked = rerank_api(
+            ranked = await run_in_threadpool(
+                rerank_api,
                 url, api_key, model, "动力电池故障",
                 ["低温环境下锂电池续航衰减明显", "直流快充桩的充电流程与握手协议"],
             )

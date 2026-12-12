@@ -1,13 +1,19 @@
 <script setup lang="ts">
-import { useRouter } from 'vue-router'
+import { computed } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft } from '@element-plus/icons-vue'
+import { titleForPath } from '../../config/navigation'
 
 const props = defineProps<{
   title: string
   subtitle?: string
   back?: boolean | string
 }>()
+const route = useRoute()
 const router = useRouter()
+
+/** 顶栏已用 h1 显示同一个标题时不再重复渲染，页面标题语义由顶栏承担。 */
+const duplicatesTopBar = computed(() => props.title === titleForPath(route.path))
 
 function goBack(): void {
   if (typeof props.back === 'string') {
@@ -28,7 +34,7 @@ function goBack(): void {
       <el-icon :size="17" aria-hidden="true"><ArrowLeft /></el-icon>
     </button>
     <div class="titles">
-      <h2>{{ props.title }}</h2>
+      <h2 v-if="!duplicatesTopBar">{{ props.title }}</h2>
       <p v-if="props.subtitle" class="sub">{{ props.subtitle }}</p>
     </div>
     <div v-if="$slots.actions" class="actions">

@@ -224,6 +224,12 @@ html.ba body .page-header .titles h2::after {
   opacity: 0.937;
 }
 
+/* 黄色下划线挂在标题框下方 0.22rem 处，标题与副标题之间必须留出这段距离，
+   否则下划线会压住副标题首行（组件默认间距只有 2px）。 */
+html.ba body .page-header .titles {
+  gap: 0.5rem;
+}
+
 html.ba .page-header .back {
   border-color: var(--ba-line);
   background: var(--ba-pale);

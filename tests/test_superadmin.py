@@ -177,6 +177,19 @@ class TestConfigApi:
         cfg = client.get("/api/superadmin/config", headers=superadmin_headers).json()
         assert cfg["providers"]["main"]["aux_has_key"] is False
 
+    def test_rerank_key_reports_own_key(self, client, superadmin_headers):
+        client.put("/api/superadmin/config", headers=superadmin_headers,
+                   json={"providers": {"rerank": {"api_key": "__clear__"},
+                                       "embedding": {"api_key": "sk-emb-abcdef123456"}}})
+        cfg = client.get("/api/superadmin/config", headers=superadmin_headers).json()
+        # 只有嵌入 Key 时重排走回落：has_key 为真但 own_has_key 为假，页面据此不给「清除」入口
+        assert cfg["providers"]["rerank"]["has_key"] is True
+        assert cfg["providers"]["rerank"]["own_has_key"] is False
+        client.put("/api/superadmin/config", headers=superadmin_headers,
+                   json={"providers": {"rerank": {"api_key": "sk-rrk-abcdef123456"}}})
+        cfg = client.get("/api/superadmin/config", headers=superadmin_headers).json()
+        assert cfg["providers"]["rerank"]["own_has_key"] is True
+
     def test_put_agent_params_hot_effective(self, client, superadmin_headers):
         r = client.put(
             "/api/superadmin/config",
@@ -343,8 +356,18 @@ class TestConfigApi:
 
     def test_password_endpoint(self, client, db_session, superadmin_headers, monkeypatch):
         monkeypatch.delenv(SUPERADMIN_ENV_VAR, raising=False)
+        current = _config_on_disk()["superadmin"]["password"]
+        # 缺当前密码：请求体不合法
         r = client.put("/api/superadmin/password", headers=superadmin_headers,
                        json={"new_password": "NewPass12345"})
+        assert r.status_code == 422
+        # 当前密码错误：拒绝且不落任何改动
+        r = client.put("/api/superadmin/password", headers=superadmin_headers,
+                       json={"current_password": "WrongPass12345", "new_password": "NewPass12345"})
+        assert r.status_code == 403
+        assert _config_on_disk()["superadmin"]["password"] == current
+        r = client.put("/api/superadmin/password", headers=superadmin_headers,
+                       json={"current_password": current, "new_password": "NewPass12345"})
         assert r.status_code == 200
         on_disk = _config_on_disk()
         assert on_disk["superadmin"] == {"password": "NewPass12345", "password_source": "config"}
@@ -357,7 +380,7 @@ class TestConfigApi:
         assert r.status_code == 200
         # 强度不足（含账号名）拒绝
         r = client.put("/api/superadmin/password", headers=superadmin_headers,
-                       json={"new_password": "superadmin123"})
+                       json={"current_password": "NewPass12345", "new_password": "superadmin123"})
         assert r.status_code == 400
         # 审计存在
         row = (db_session.query(AuditLog)
