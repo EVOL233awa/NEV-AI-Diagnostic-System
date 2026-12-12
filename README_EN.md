@@ -2,7 +2,7 @@
 
 A multi-role AI diagnosis and service-booking platform for new energy vehicle repair shops.
 
-**Version 2.2.0** · Windows / Linux · Python 3.10+ · Node.js 18+ · MIT
+**Version 2.2.1** · Windows / Linux · Python 3.10+ · Node.js 18+ · MIT
 
 [中文](README.md) | English
 

@@ -5,6 +5,31 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.2.1] - 2026-12-12
+
+本版新增蔚蓝档案外观并统一界面主题。
+
+### Added
+
+- **蔚蓝档案外观**：新增第四套外观，与跟随系统、浅色、深色并列，偏好随账号保存。
+- **登录页外观选择**：未登录时即可切换外观；登录后以本地选择为准并写回账号。
+- **登录转场**：蔚蓝档案外观下登录与切换外观时播放开场转场。
+- **点击光效**：蔚蓝档案外观下点击显示光效。
+- **品牌标志**：蔚蓝档案外观的登录页与侧栏改用主标题标志。
+- **标题字体**：蔚蓝档案外观的标题使用圆体字。
+
+### Changed
+
+- **诊断质控页**：不再使用独立的界面令牌，与全站同一套主题；顶栏恢复为页面标题与角色行。
+- **按钮**：蔚蓝档案外观下语义按钮改为白底加语义色文字；诊断结论卡的「预约进店检修」按主操作渲染。
+- **操作指南**：服务器端配置要求改为 CPU 1 核及以上、内存 1GB 及以上。
+- **技术架构设计**：按 README 规范重写，架构图改为引用渲染好的 SVG。
+
+### Fixed
+
+- 诊断质控页在窗口宽度不足 1440px 时，右侧质控概览不再压住表格的固定操作列。
+- 打开或刷新页面时不再先显示错误外观再切换。
+
 ## [2.2.0] - 2026-12-07
 
 本版新增案例审批流并修复一批缺陷。
@@ -179,6 +204,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **预约入口**：「预约检修引导」占位入口。
 - **本地存储**：API Key 与会话记录保存在浏览器 localStorage。
 
+[2.2.1]: https://github.com/EVOL233awa/NEV-AI-Diagnostic-System/compare/v2.2.0...v2.2.1
 [2.2.0]: https://github.com/EVOL233awa/NEV-AI-Diagnostic-System/compare/v2.1.0...v2.2.0
 [2.1.0]: https://github.com/EVOL233awa/NEV-AI-Diagnostic-System/compare/v2.0.2...v2.1.0
 [2.0.2]: https://github.com/EVOL233awa/NEV-AI-Diagnostic-System/compare/v2.0.1...v2.0.2

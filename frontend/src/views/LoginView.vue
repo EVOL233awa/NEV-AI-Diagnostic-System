@@ -95,7 +95,7 @@ async function onSubmit(): Promise<void> {
               <path d="M4.5 20.5h23v4.2a1.3 1.3 0 0 1-1.3 1.3h-2.6a1.3 1.3 0 0 1-1.3-1.3v-1.2H10.7v1.2a1.3 1.3 0 0 1-1.3 1.3H6.8a1.3 1.3 0 0 1-1.3-1.3v-4.2Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" />
             </svg>
           </span>
-          <span class="logo-text">NEV DIAG <small>2.2.0</small></span>
+          <span class="logo-text">NEV DIAG <small>2.2.1</small></span>
         </div>
         <h1>新能源汽车<br />AI 智能诊断系统</h1>
         <p class="lede">多轮问诊 · 知识库与网页取证 · 到店闭环</p>
@@ -113,7 +113,7 @@ async function onSubmit(): Promise<void> {
         <h1>新能源汽车 AI 智能诊断系统</h1>
         <p class="lede">多轮问诊 · 知识库与网页取证 · 到店闭环</p>
       </header>
-      <h1 v-else class="mobile-brand">NEV DIAG <small>2.2.0</small></h1>
+      <h1 v-else class="mobile-brand">NEV DIAG <small>2.2.1</small></h1>
 
       <div class="login-card hmi-card">
         <div class="card-head">

@@ -369,7 +369,7 @@ class TestConfigApi:
 class TestHealth:
     def test_health_fields(self, client):
         body = client.get("/api/health").json()
-        assert body["version"] == "2.2.0"
+        assert body["version"] == "2.2.1"
         providers = body["providers"]
         assert providers["search_provider"] in ("deepseek", "tavily", "custom")
         assert isinstance(providers["asr_configured"], bool)

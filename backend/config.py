@@ -55,7 +55,7 @@ LOG_DIR = DATA_DIR / "logs"
 FRONTEND_DIST = BASE_DIR / "frontend" / "dist"
 
 APP_TITLE = "新能源汽车 AI 智能诊断系统 2.2"
-APP_VERSION = "2.2.0"
+APP_VERSION = "2.2.1"
 
 SCHEMA_VERSION = 2
 

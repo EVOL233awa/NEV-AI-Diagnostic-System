@@ -2,7 +2,7 @@
 
 面向新能源汽车维修门店的多角色 AI 诊断与预约工单平台。
 
-**版本 2.2.0** · Windows / Linux · Python 3.10+ · Node.js 18+ · MIT
+**版本 2.2.1** · Windows / Linux · Python 3.10+ · Node.js 18+ · MIT
 
 [English](README_EN.md) | 中文
 
