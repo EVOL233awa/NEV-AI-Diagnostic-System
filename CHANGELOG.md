@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [2.3.0] - 2026-12-13
+## [2.3.0] - 2026-12-14
 
 本版打通接诊、检测与维修复核。
 
@@ -16,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **工位日历**：系统检查店员排期并自动分配工位，管理员可指定或调整工位，店员可查看个人排期、登记未到店。
 - **工单转交**：负责店员可申请或撤回转交，管理员选择接手店员、批准或驳回，支持紧急转派和待调度提醒。
 - **维修工作台**：记录到店、检测、客户确认、维修、交车和经办时间线，支持简化完工、打印、回访和关联返修。
-- **检测报告**：支持文本 PDF、标准 CSV 和截图本地 OCR，提供原件回查、车辆匹配、故障码与检测值校正、确认和报告对比。
+- **检测报告**：可导入文本 PDF、标准 CSV 和截图，使用本地 OCR 识别图片。原件与共享知识库分开保存，可核对车辆、校正故障码和测量值、确认并对比报告。
 - **诊断复核**：负责店员可确认、排除或重开假设，纠正 AI 判断并查看已审核案例；管理员复核维修结果。
 - **车型资料**：知识文档可设置品牌、车系、年款、配置、动力形式与来源版本，管理员可审核、撤下和按车辆测试检索。
 - **本机演示**：提供独立临时库、虚构车型与模拟对话，可在没有模型服务的环境下演练接诊和维修流程。
@@ -27,10 +27,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **预诊**：将严重程度与诊断完成状态分开，区分信息不足、初步判断、需到店确认与未完成；外部服务失败时仍可预约和人工接诊。
 - **车辆档案**：可补充配置并查看复核维修记录；再次接诊只参考本次绑定车辆，优先采用人工复核结果。
 - **知识检索**：向量、关键词与故障码知识块按审核状态和车辆范围筛选，缺少适用资料时标明通用依据。
-- **案例审批**：已复核工单无需关联对话即可提交，显示审批状态，避免重复提交和将已排除的原因作为正确结论入库。
+- **案例审批**：无诊断会话的工单也可在完工并通过复核后提交脱敏案例。提交后可查看审批状态，避免重复提交；已排除的原因不会作为正确结论入库。
+- **Breaking:** 预约接单后自动生成工单，管理员受理时须指派店员。原 `POST /api/appointments/{appointment_id}/complete` 返回 `409`，请由负责店员改用 `POST /api/work-orders/{order_id}/complete`。升级前已接单但没有工单的预约，由管理员在「预约指派 → 待补派」中补派并建单。
 - **维修权限**：店员只处理本人负责的工单，管理员负责指派、审批和质控，不参与维修。
-- **四端界面**：车主、店员、管理员和部署者的新界面适配浅色、深色、蔚蓝档案与移动端；管理员增加工单和车辆入口。
-- **蔚蓝档案**：以黄色突出紧急求助和关键确认，区分主次操作，统一弹窗按钮间距和键盘焦点。
+- **四端界面**：管理员新增工单和车辆入口。新页面适配浅色、深色和蔚蓝档案三套主题及移动端，统一弹窗按钮间距和键盘焦点反馈。
 - **离线评测**：补充多轮诊断回放、紧急分流和车型适用范围检查，区分流程验证与实车诊断效果。
 
 ### Fixed
@@ -41,7 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-- **数据最小化**：车辆上下文不再主动附带完整车牌与 VIN，检测附件与共享知识库分开保存，工单案例提交时脱敏。
+- **数据最小化**：提供给诊断模型的车辆上下文不再主动附带完整车牌和 VIN。
 
 ## [2.2.1] - 2026-12-12
 
@@ -245,6 +245,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **预约入口**：「预约检修引导」占位入口。
 - **本地存储**：API Key 与会话记录保存在浏览器 localStorage。
 
+[2.3.0]: https://github.com/EVOL233awa/NEV-AI-Diagnostic-System/compare/v2.2.1...v2.3.0
 [2.2.1]: https://github.com/EVOL233awa/NEV-AI-Diagnostic-System/compare/v2.2.0...v2.2.1
 [2.2.0]: https://github.com/EVOL233awa/NEV-AI-Diagnostic-System/compare/v2.1.0...v2.2.0
 [2.1.0]: https://github.com/EVOL233awa/NEV-AI-Diagnostic-System/compare/v2.0.2...v2.1.0

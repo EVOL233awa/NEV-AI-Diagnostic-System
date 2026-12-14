@@ -10,7 +10,7 @@ A multi-role AI diagnosis and service-booking platform for new energy vehicle re
 
 Version 1.0 was a front-end-only prototype that called the model directly from the browser. Version 2.1 is a full-stack Agentic RAG system: one Python process serves both `/api/*` and the front end, while SQLite stores business data, vector indexes and full-text indexes. Moving to another machine is a directory copy.
 
-The system has four roles: vehicle owners describe a fault and receive a structured diagnosis card with one-click booking; staff accept bookings and handle their own work orders, record repair results and contribute cases; admins handle dispatch, transfer approval, diagnosis QC, the knowledge base, members, statistics and audit logs; the deployer maintains models, search, speech recognition and quotas through a separate superadmin console.
+The system has four roles: vehicle owners describe a fault and receive a structured diagnosis card with one-click booking; staff accept bookings and handle their own work orders, record repair results and contribute cases; admins handle dispatch, transfer approval, repair review, diagnosis QC, the knowledge base, members, statistics and audit logs; the deployer maintains models, search, speech recognition and quotas through a separate superadmin console.
 
 Online demo (may differ from this branch): <https://nev.evoidngc.top> (initial password = username)
 
@@ -25,6 +25,8 @@ Online demo (may differ from this branch): <https://nev.evoidngc.top> (initial p
 | ![Owner AI diagnosis chat](docs/screenshots/chat-diagnosis.png) | ![superadmin configuration](docs/screenshots/superadmin-config.png) |
 
 More docs: [Technical Architecture](docs/技术架构设计.md) · [User Guide](docs/操作指南.md) · [CHANGELOG](CHANGELOG.md)
+
+**Upgrading from 2.2.1:** Back up the database first. Acceptance creates a work order; administrators must assign a staff member. For previously accepted bookings without an order, open 预约工单 → 预约指派 → 待补派 and choose 补派并建单 to assign staff and create the order. The old `POST /api/appointments/{appointment_id}/complete` endpoint returns `409`. Call `POST /api/work-orders/{order_id}/complete` with the linked order ID. See the [upgrade guide](docs/操作指南.md#24-从-221-升级).
 
 ## Isolated local demo
 
@@ -54,33 +56,35 @@ Reviewed documents are filtered by model, year, trim and powertrain. Technicians
 Emergency guidance never places a call or dispatches help and cannot guarantee safety. Staff can register walk-ins without accounts. Accepting a booking checks staff availability, assigns a free bay and creates a work order in one transaction. Unscheduled orders get a bay at check-in. Only administrators can select or change a bay. The assignee can request a transfer with a reason and optional notes. Only an administrator can select the next staff member. Responsibility changes on approval. Administrators do not perform repairs. Verified repairs take precedence on subsequent visits. Deployers can check readiness, schedule SQLite and attachment snapshots and restore into a new directory.
 
 **Service loop**
-Diagnosis card → one-click booking → staff acceptance or admin assignment → check-in and repair by the assignee → repair result → case submitted for admin approval → HTML printout. A state machine governs transitions. Owners decide whether staff may view the original conversation.
+Booking → staff acceptance or administrator assignment → check-in, inspection, repair and handover by the assignee. Printing a completed order does not require case submission. Submitting a case from a work order requires an approved repair review, but no diagnostic conversation is required. Conversation-based cases require a completed booking and owner consent to view the original conversation. Only approved cases enter the knowledge base.
 
 **Four consoles**
-All consoles share one app shell, sidebar, top bar and mobile tab bar, with five responsive widths from 360 to 1440. Dark cockpit theme, light print theme, and system/light/dark/Blue Archive appearance options; PWA install, keyboard focus and 44px touch targets.
+All four consoles share navigation and support five widths from 360 to 1440 px. Choose Light, Dark or Blue Archive, or follow the system to switch between Light and Dark. Printing uses a separate light stylesheet. The PWA supports home-screen installation, visible keyboard focus and 44 px touch targets.
 
 **Administration and operations**
 Admins get diagnosis QC, knowledge-base management with a retrieval test bench, case approval (including the case settlement switch), member roles, statistics and audit logs. The superadmin console configures the main model (including aux key), embeddings, reranking, web search, ASR, quotas and agent parameters online, with hot reload and one-way key masking. Search and ASR usage record calls, duration and estimated cost in CNY; per-user or global daily quotas are optional and unlimited by default.
 
 **Security and privacy**
-JWT role-based authorization for four roles (owner / staff / admin / superadmin), PBKDF2-SHA256 password hashing, login failure rate limiting, CSP and security headers, upload size and type limits. The diagnosis summary card is always visible to staff; the original conversation is visible only after the owner enables "Staff can view my conversation", otherwise the API masks it and writes an audit entry. Without that consent, diagnosis QC returns only the diagnosis and its evidence chain, and masks the session title, case notes, plate number and VIN.
+JWT role-based authorization for four roles (owner / staff / admin / superadmin), PBKDF2-SHA256 password hashing, login failure rate limiting, CSP and security headers, upload size and type limits. Staff can view diagnosis summaries attached to bookings they can access; the original conversation is visible only after the owner enables "Staff can view my conversation", otherwise the API masks it and writes an audit entry. Without that consent, diagnosis QC returns only the diagnosis and its evidence chain, and masks the session title, case notes, plate number and VIN.
 
 ## Architecture and layout
 
 ```mermaid
 flowchart LR
     subgraph client["Browser · PWA"]
-        C1["<b>Owner</b><br/>AI diagnosis · Vehicles · Booking"]
-        C2["<b>Staff</b><br/>Work orders · DTC lookup · Cases"]
-        C3["<b>Admin</b><br/>QC · Knowledge base · Members · Audit"]
-        C4["<b>superadmin</b><br/>Models · Search · ASR · Quotas"]
+        C1["<b>Owner</b><br/>Diagnosis · Vehicles<br/>Booking"]
+        C2["<b>Staff</b><br/>Work orders · DTC<br/>Cases"]
+        C3["<b>Admin</b><br/>Dispatch · Transfers<br/>Repair review · QC"]
+        C4["<b>Deployer</b><br/>Services · Health<br/>Backup status"]
     end
 
     subgraph server["FastAPI single process :8600"]
         GW["<b>/api/* gateway</b><br/>JWT auth · Static hosting"]
-        AG["<b>Agentic RAG</b><br/>Tool calls · Stage machine · Evidence chain"]
+        AG["<b>Agentic RAG</b><br/>Tools · Stages · Evidence"]
         DB[("SQLite<br/>Business · Usage · Audit")]
         CFG[("config.json<br/>Single secret host")]
+        WO["<b>Shop services</b><br/>Bookings · Orders<br/>Inspection · Review"]
+        GW --> WO --> DB
         GW --> AG
         AG --> DB
         GW --> CFG
@@ -91,7 +95,7 @@ flowchart LR
         LLM["<b>Main model</b><br/>Chat · Summary · Extraction"]
         EMB["<b>Embedding / Rerank</b><br/>bge-m3 · bge-reranker"]
         SEA["<b>Web search</b><br/>DeepSeek · Tavily"]
-        ASR["<b>Speech recognition</b><br/>DeepSeek · OpenAI-compatible"]
+        ASR["<b>Speech recognition</b><br/>DeepSeek<br/>OpenAI-compatible"]
     end
 
     C1 --> GW
@@ -101,7 +105,7 @@ flowchart LR
     AG --> ext
 
     classDef node fill:#252b33,stroke:#4b5563,color:#e6e6e6
-    class C1,C2,C3,C4,GW,AG,DB,CFG,LLM,EMB,SEA,ASR node
+    class C1,C2,C3,C4,GW,WO,AG,DB,CFG,LLM,EMB,SEA,ASR node
     style client fill:#16283f,stroke:#3b82c4,color:#8ab6e8
     style server fill:#122b1e,stroke:#2e8b57,color:#7dc79a
     style ext fill:#14161c,stroke:#4b5563,color:#9aa4b2
@@ -117,8 +121,13 @@ backend/
   config.py              config loading, schema migration, atomic writes
   security.py            PBKDF2 password hashing and JWT
   app.py                 app factory (CORS, security headers, SPA hosting)
-  api/                   auth, chat SSE, appointments, vehicles, KB, DTC, ASR, stats, audit, superadmin
+  api/                   auth, chat SSE, appointments, work orders, inspection reports, vehicles, KB, DTC, ASR, stats, audit, superadmin
+  backup.py              snapshots, validation and restore for SQLite and inspection files
+  demo.py                isolated demo entry point
   core/
+    inspection/          PDF, CSV and image parsing, measurement extraction
+    triage.py            emergency routing and clarification
+    transfers.py         work order handoff rules
     agent/               agent loop, stage machine, evidence chain, compression, extraction
     providers/           main model, web search, speech recognition
     tools/registry.py    tool registry (kb_search / dtc_lookup / web_search / vehicle profile)
@@ -145,6 +154,8 @@ cd frontend && npm install && npm run build && cd ..
 python -m backend.seed.load_corpus   # import the built-in KB; safe to rerun
 python main.py                       # http://127.0.0.1:8600
 ```
+
+**Optional screenshot recognition.** Install an OCR engine on the server. Windows can use system OCR with the Simplified Chinese language pack; Linux can use RapidOCR or Tesseract. See [OCR setup](requirements-ocr.txt). The file contains only comments by default, so `pip install -r` alone installs no engine. Text PDFs, CSVs and manual entry remain available without OCR.
 
 Minimal `data/config.json`:
 
@@ -203,7 +214,7 @@ superadmin gets a 20-character random password on first start. When the source i
 - When reranking is disabled or unavailable: vector recall keeps its original order and retrieval continues.
 - When no Tavily key is configured: the `web_search` tool is disabled; other tools are unaffected.
 - When the owner has not enabled "Staff can view my conversation": staff and admins see only the diagnosis summary card, and API calls for the original conversation return 403.
-- When `cases.settle_enabled` is `false` (the default): staff submissions and admin approvals are both rejected; once enabled, a submission stays pending until an admin approves it, and only then is it written to the knowledge base. A rejected session can be submitted again.
+- When `cases.settle_enabled` is `false` (the default): staff submissions and admin approvals are both rejected; once enabled, a submission stays pending until an admin approves it, and only then is it written to the knowledge base. A rejected case can be submitted again.
 - When a quota is `null` or `0`: unlimited; a positive value enforces a daily limit and rejected requests are audited.
 - When an external service fails: context compression keeps the most recent turns, search falls back to Tavily or the knowledge base, and ASR failure does not block text input.
 

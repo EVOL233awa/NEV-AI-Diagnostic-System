@@ -5,6 +5,8 @@ flowchart TB
 
     subgraph server["FastAPI 单进程 :8600"]
         GW["`**API 网关**<br/>JWT 鉴权 · 审计 · 限额`"]
+        TR["`**紧急分流**<br/>三级规则 · 先于模型`"]
+        SF["`**安全提示**<br/>紧急 / 待澄清`"]
         AG["`**Agent 循环**<br/>工具调用 · 阶段机 · 证据链`"]
         TL["`**工具注册表**<br/>6 个工具`"]
         RT["`**检索引擎**<br/>向量召回 · 重排 · BM25`"]
@@ -13,7 +15,9 @@ flowchart TB
     end
 
     CH --> GW
-    GW --> AG
+    GW --> TR
+    TR --> AG
+    TR --> SF
     AG --> TL
     AG --> CX
     TL --> RT
@@ -21,6 +25,6 @@ flowchart TB
     AG --> DB
 
     classDef node fill:#252b33,stroke:#4b5563,color:#e6e6e6
-    class CH,GW,AG,TL,RT,CX,DB node
+    class CH,GW,TR,SF,AG,TL,RT,CX,DB node
     style client fill:#16283f,stroke:#3b82c4,color:#8ab6e8
     style server fill:#122b1e,stroke:#2e8b57,color:#7dc79a
