@@ -81,13 +81,17 @@ def _profile_row(v: VehicleProfile, include_history: bool = False, db=None) -> d
         "brand": v.brand,
         "model_name": v.model_name,
         "model_year": v.model_year,
+        "trim_name": str(getattr(v, "trim_name", "") or ""),
         "power_type": v.power_type,
         "notes": v.notes,
         "mileage": v.mileage,
         "is_default": False,
     }
     if include_history and db is not None:
+        from backend.core.work_orders import reviewed_repairs
+
         row["history"] = _diag_briefs(db, v.id)
+        row["repairs"] = reviewed_repairs(db, v)
     return row
 
 
@@ -95,6 +99,7 @@ class UpsertVehicleIn(BaseModel):
     brand: str = Field(default="", max_length=64)
     model_name: str = Field(default="", max_length=64)
     model_year: str = Field(default="", max_length=16)
+    trim_name: str = Field(default="", max_length=80, description="配置（选填）")
     power_type: str = Field(default="EV")
     vin: str = Field(default="", max_length=32)
     plate_no: str = Field(default="", max_length=16)
@@ -144,6 +149,7 @@ def add_vehicle(body: UpsertVehicleIn, db: DbSession, user: User = Depends(requi
         brand=body.brand.strip(),
         model_name=body.model_name.strip(),
         model_year=body.model_year.strip(),
+        trim_name=body.trim_name.strip(),
         power_type=body.power_type,
         notes=body.notes.strip(),
         mileage=body.mileage,
@@ -163,6 +169,7 @@ class PatchVehicleIn(BaseModel):
     brand: str | None = Field(default=None, max_length=64)
     model_name: str | None = Field(default=None, max_length=64)
     model_year: str | None = Field(default=None, max_length=16)
+    trim_name: str | None = Field(default=None, max_length=80)
     power_type: str | None = None
     plate_no: str | None = Field(default=None, max_length=16)
     notes: str | None = Field(default=None, max_length=500)
@@ -183,7 +190,7 @@ def patch_vehicle(vehicle_id: int, body: PatchVehicleIn, db: DbSession, user: Us
     assert profile is not None
     if body.power_type is not None and body.power_type not in POWER_TYPES:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "能源类型不合法")
-    for field in ("brand", "model_name", "model_year", "power_type", "plate_no", "notes"):
+    for field in ("brand", "model_name", "model_year", "trim_name", "power_type", "plate_no", "notes"):
         value = getattr(body, field)
         if value is not None:
             setattr(profile, field, str(value).strip())
@@ -289,6 +296,7 @@ def search_vehicles(db: DbSession, user: User = Depends(require_roles("staff", "
                 VehicleProfile.vin.like(like),
                 VehicleProfile.brand.like(like),
                 VehicleProfile.model_name.like(like),
+                VehicleProfile.trim_name.like(like),
             ),
         ).limit(20)
     ).scalars().all()

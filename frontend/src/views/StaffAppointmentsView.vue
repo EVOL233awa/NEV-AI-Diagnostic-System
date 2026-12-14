@@ -1,373 +1,347 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { auth } from '../stores/auth'
+import { ElMessage } from 'element-plus'
 import {
-  acceptAppointment,
-  cancelAppointment,
-  completeAppointment,
-  createCase,
-  fetchAppointmentDialog,
+  fmtIso,
   listAppointments,
-  normalizeSummaryCard,
-  oneLine,
-  localIso,
   type AppointmentInfo,
-  type AppointmentStatus,
 } from '../api/client'
+import {
+  WORK_ORDER_STATUS_META,
+  fetchCalendar,
+  fetchTechnicians,
+  fetchWorkOrderMeta,
+  listWorkOrders,
+  workOrderErrorMessage,
+  type CalendarSlot,
+  type Technician,
+  type WorkOrderCalendar,
+  type WorkOrderMeta,
+  type WorkOrderStatus,
+  type WorkOrderSummary,
+} from '../api/workOrders'
+import AppointmentCalendar from '../components/AppointmentCalendar.vue'
+import CreateWorkOrderDialog from '../components/CreateWorkOrderDialog.vue'
 import DataTable from '../components/DataTable.vue'
+import AppointmentInbox from './AppointmentInbox.vue'
 import PageHeader from '../components/layout/PageHeader.vue'
-import SeverityBadge from '../components/SeverityBadge.vue'
 import StatusChip from '../components/StatusChip.vue'
-import type { ChipTone, TableColumn } from '../components/ui-types'
+import WorkOrderStatusBadge from '../components/WorkOrderStatus.vue'
+import type { TableColumn } from '../components/ui-types'
 
 const router = useRouter()
 
-const appointments = ref<AppointmentInfo[]>([])
-const loading = ref(false)
-const statusFilter = ref<AppointmentStatus | ''>('')
-const keyword = ref('')
+const isAdmin = computed(() => auth.user?.role === 'admin')
+const activeTab = ref<'orders' | 'calendar' | 'appointments'>(isAdmin.value ? 'orders' : 'appointments')
+const scope = ref<'active' | 'history' | 'transfers' | 'unassigned'>('active')
+
+const orders = ref<WorkOrderSummary[]>([])
+const ordersTotal = ref(0)
 const page = ref(1)
-const PAGE_SIZE = 10
-const pendingCount = ref(0)
+const pageSize = 20
+let requestId = 0
+const ordersLoading = ref(false)
+const statusFilter = ref<WorkOrderStatus | ''>('')
+const keyword = ref('')
 
-const detail = ref<AppointmentInfo | null>(null)
-const drawerVisible = ref(false)
-const dialogMessages = ref<{ role: string; content: string }[]>([])
-const dialogBlocked = ref('')
+const meta = ref<WorkOrderMeta | null>(null)
+const technicians = ref<Technician[]>([])
 
-const acceptForm = reactive<{ time: Date | null; note: string }>({ time: null, note: '' })
-const completeForm = reactive<{ result: string }>({ result: '' })
+const appointments = ref<AppointmentInfo[]>([])
+const appointmentsLoading = ref(false)
 
-const STATUS_META: Record<AppointmentStatus, { label: string; tone: ChipTone }> = {
-  pending: { label: '待接单', tone: 'warn' },
-  accepted: { label: '已接单', tone: 'accent' },
-  completed: { label: '已完成', tone: 'ok' },
-  cancelled: { label: '已取消', tone: 'neutral' },
-}
+const calDate = ref(todayStr())
+const calendar = ref<WorkOrderCalendar>({ date: '', bays: ['1', '2', '3'], slots: [] })
+const calLoading = ref(false)
+
+const createVisible = ref(false)
+
+const STATUS_OPTIONS = (Object.keys(WORK_ORDER_STATUS_META) as WorkOrderStatus[]).map((value) => ({
+  value,
+  label: WORK_ORDER_STATUS_META[value].label,
+}))
+
+const visibleStatuses = computed(() => STATUS_OPTIONS.filter(({ value }) =>
+  ['completed', 'cancelled', 'no_show'].includes(value) === (scope.value === 'history'),
+))
+
+const pendingAppointments = computed(() =>
+  appointments.value.filter((a) => !a.work_order_id && (a.status === 'pending' || (isAdmin.value && a.status === 'accepted'))),
+)
 
 const columns: TableColumn[] = [
-  { key: 'id', label: '工单', width: 82, primary: true },
-  { key: 'status', label: '状态', width: 100 },
-  { key: 'owner', label: '车主 / 车辆', minWidth: 190 },
-  { key: 'appointment_time', label: '到店时间', width: 140 },
-  { key: 'summary', label: '诊断摘要', minWidth: 220 },
+  { key: 'order_no', label: '工单', width: 130, primary: true },
+  { key: 'status', label: '状态', width: 110 },
+  { key: 'customer', label: '客户 / 车辆', minWidth: 200 },
+  { key: 'appointment_time', label: '预约 / 到店时间', width: 150 },
+  { key: 'resource', label: '工位 / 技师', minWidth: 130 },
+  { key: 'case', label: '案例', width: 100 },
 ]
 
-const filtered = computed(() => {
-  const q = keyword.value.trim().toLowerCase()
-  return appointments.value.filter((item) => {
-    if (statusFilter.value && item.status !== statusFilter.value) return false
-    if (!q) return true
-    return [String(item.id), item.owner_name, item.vehicle, item.summary_card?.summary]
-      .filter(Boolean)
-      .join(' ')
-      .toLowerCase()
-      .includes(q)
-  })
-})
-
-const paged = computed(() => filtered.value.slice((page.value - 1) * PAGE_SIZE, page.value * PAGE_SIZE))
-
-// 关键词是前端过滤：不重置页码会停在越界页，表格空且分页器因结果不足一页而隐藏
-watch(keyword, () => {
-  page.value = 1
-})
-
-watch(filtered, (list) => {
-  const maxPage = Math.max(1, Math.ceil(list.length / PAGE_SIZE))
-  if (page.value > maxPage) page.value = maxPage
-})
-
-const detailCard = computed(() => normalizeSummaryCard(detail.value?.summary_card))
-
 const rows = computed<Record<string, unknown>[]>(() =>
-  paged.value.map((item) => ({
-    id: `#${item.id}`,
-    status: item.status,
-    status_label: STATUS_META[item.status].label,
-    status_tone: STATUS_META[item.status].tone,
-    owner: `${item.owner_name || '车主'} · ${item.vehicle || '未关联车辆'}`,
-    appointment_time: fmtTime(item.appointment_time),
-    summary: item.summary_card ? oneLine(item.summary_card.summary, 50) : '—',
-    severity: item.summary_card?.severity ?? '',
-    raw: item,
+  orders.value.map((o) => ({
+    id: o.id,
+    order_no: o.order_no,
+    status: o.status,
+    pendingTransfer: o.transfer_pending,
+    needsAssignment: o.needs_assignment,
+    status_label: WORK_ORDER_STATUS_META[o.status]?.label ?? o.status,
+    status_tone: WORK_ORDER_STATUS_META[o.status]?.tone ?? 'neutral',
+    customer: `${o.customer_name || '客户'} · ${o.vehicle_line || o.vehicle_plate || '未登记车辆'}`,
+    appointment_time: o.appointment_time ? fmtIso(o.appointment_time) : o.arrived_at ? `到店 ${fmtIso(o.arrived_at)}` : '—',
+    resource: [o.bay_no ? `工位 ${o.bay_no}` : o.status === 'pending' ? '到店时分配' : '—', o.assigned_tech_name || ''].filter(Boolean).join(' · '),
+    case: o.case_status ?? '',
+    raw: o,
   })),
 )
 
-async function refresh(): Promise<void> {
-  loading.value = true
+function todayStr(): string {
+  const d = new Date()
+  const pad = (n: number): string => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+}
+
+function searchOrders(): void {
+  page.value = 1
+  void loadOrders()
+}
+
+async function loadOrders(): Promise<void> {
+  const request = ++requestId
+  ordersLoading.value = true
+  try {
+    const res = await listWorkOrders({
+      scope: scope.value,
+      status: statusFilter.value,
+      q: keyword.value.trim() || undefined,
+      limit: pageSize,
+      offset: (page.value - 1) * pageSize,
+    })
+    if (request !== requestId) return
+    orders.value = res.orders
+    ordersTotal.value = res.total
+  } catch (e) {
+    if (request === requestId) ElMessage.error(workOrderErrorMessage(e, '加载工单失败'))
+  } finally {
+    if (request === requestId) ordersLoading.value = false
+  }
+}
+
+async function loadAppointments(): Promise<void> {
+  appointmentsLoading.value = true
   try {
     appointments.value = await listAppointments()
-    pendingCount.value = appointments.value.filter((a) => a.status === 'pending').length
-    const maxPage = Math.max(1, Math.ceil(filtered.value.length / PAGE_SIZE))
-    if (page.value > maxPage) page.value = maxPage
   } catch (e) {
-    ElMessage.error(extractError(e))
+    ElMessage.error(workOrderErrorMessage(e, '加载预约失败'))
   } finally {
-    loading.value = false
+    appointmentsLoading.value = false
   }
 }
 
-const pollTimer = window.setInterval(refresh, 30000)
+async function loadResources(): Promise<void> {
+  try {
+    meta.value = await fetchWorkOrderMeta()
+  } catch {
+    meta.value = null
+  }
+  if (!isAdmin.value) return
+  try {
+    technicians.value = await fetchTechnicians()
+  } catch {
+    technicians.value = []
+  }
+}
 
-onUnmounted(() => {
-  window.clearInterval(pollTimer)
+async function loadCalendar(): Promise<void> {
+  calLoading.value = true
+  try {
+    calendar.value = await fetchCalendar(calDate.value)
+  } catch (e) {
+    ElMessage.error(workOrderErrorMessage(e, '加载日历失败'))
+  } finally {
+    calLoading.value = false
+  }
+}
+
+function openOrder(id: number): void {
+  void router.push(`/staff/work-orders/${id}`)
+}
+
+function onRowClick(row: Record<string, unknown>): void {
+  const raw = row.raw as WorkOrderSummary | undefined
+  if (raw) openOrder(raw.id)
+}
+
+function onSlotPick(slot: CalendarSlot): void {
+  openOrder(slot.id)
+}
+
+function onCreated(id: number): void {
+  void loadOrders()
+  openOrder(id)
+}
+
+watch([scope, statusFilter], searchOrders)
+watch(scope, () => { statusFilter.value = '' }, { flush: 'sync' })
+watch(activeTab, (tab) => {
+  if (tab === 'orders') void loadOrders()
+  if (tab === 'calendar') void loadCalendar()
+  if (tab === 'appointments') void loadAppointments()
+})
+watch(calDate, () => {
+  if (activeTab.value === 'calendar') void loadCalendar()
 })
 
-function changeStatus(): void {
-  page.value = 1
-  void refresh()
+function refreshTab(): void {
+  if (activeTab.value === 'calendar') void loadCalendar()
+  if (activeTab.value === 'orders') void loadOrders()
+  void loadAppointments()
 }
 
-async function openDetail(row: Record<string, unknown>): Promise<void> {
-  const source = row.raw as AppointmentInfo | undefined
-  if (!source) return
-  const a = appointments.value.find((item) => item.id === source.id) ?? source
-  detail.value = a
-  acceptForm.time = a.appointment_time ? new Date(a.appointment_time) : null
-  acceptForm.note = a.shop_note
-  completeForm.result = a.repair_result
-  dialogMessages.value = []
-  dialogBlocked.value = ''
-  drawerVisible.value = true
-  await loadDialog(a)
-}
+const pollTimer = window.setInterval(loadAppointments, 30000)
+onUnmounted(() => window.clearInterval(pollTimer))
 
-async function loadDialog(a: AppointmentInfo): Promise<void> {
-  if (!a.session_id) {
-    dialogBlocked.value = '该预约没有关联诊断会话'
-    return
-  }
-  if (!a.owner_privacy_share) {
-    dialogBlocked.value = '车主已关闭「店员可见对话记录」，仅可查看诊断摘要卡'
-    return
-  }
-  try {
-    const data = await fetchAppointmentDialog(a.id)
-    if (detail.value?.id !== a.id) return
-    dialogMessages.value = data.messages
-  } catch (e) {
-    if (detail.value?.id !== a.id) return
-    dialogBlocked.value = extractError(e)
-  }
-}
-
-async function accept(): Promise<void> {
-  const a = detail.value
-  if (!a) return
-  try {
-    await acceptAppointment(a.id, {
-      appointment_time: acceptForm.time ? localIso(acceptForm.time) : undefined,
-      shop_note: acceptForm.note,
-    })
-    ElMessage.success('已接单')
-    drawerVisible.value = false
-    await refresh()
-  } catch (e) {
-    ElMessage.error(extractError(e))
-  }
-}
-
-async function complete(): Promise<void> {
-  const a = detail.value
-  if (!a) return
-  if (!completeForm.result.trim()) {
-    ElMessage.warning('请填写维修/验证结果')
-    return
-  }
-  try {
-    await completeAppointment(a.id, completeForm.result)
-    ElMessage.success('结果已回填，工单完成')
-    drawerVisible.value = false
-    await refresh()
-  } catch (e) {
-    ElMessage.error(extractError(e))
-  }
-}
-
-async function cancel(a: AppointmentInfo): Promise<void> {
-  try {
-    const { value } = await ElMessageBox.prompt('填写取消原因（店员备注）', '取消预约', {
-      inputPlaceholder: '如：备件缺货 / 车主要求',
-      inputValue: a.shop_note,
-    })
-    await cancelAppointment(a.id, value ?? '')
-    ElMessage.success('已取消')
-    drawerVisible.value = false
-    await refresh()
-  } catch {
-    /* 用户取消对话框 */
-  }
-}
-
-async function settleCase(a: AppointmentInfo): Promise<void> {
-  if (!a.session_id) {
-    ElMessage.warning('该预约没有关联诊断会话，无法沉淀案例')
-    return
-  }
-  try {
-    await createCase(a.session_id, a.repair_result)
-    ElMessage.success('案例已提交，待管理员批准后入库知识库')
-  } catch (e) {
-    ElMessage.error(extractError(e))
-  }
-}
-
-function extractError(e: unknown): string {
-  const resp = (e as { response?: { data?: { detail?: string } } }).response
-  return resp?.data?.detail ?? '操作失败'
-}
-
-function toneOf(value: unknown): ChipTone {
-  return typeof value === 'string' ? (value as ChipTone) : 'neutral'
-}
-
-function fmtTime(iso: string | null): string {
-  return iso ? iso.replace('T', ' ').slice(0, 16) : '—'
-}
-
-onMounted(refresh)
+onMounted(() => {
+  void loadResources()
+  void loadOrders()
+  void loadAppointments()
+})
 </script>
 
 <template>
   <div class="page">
-    <PageHeader title="预约工单" subtitle="接单、改约、完成与案例沉淀；对话原文按车主隐私开关显示">
+    <PageHeader :title="isAdmin ? '门店调度' : '预约与维修'"
+      :subtitle="isAdmin ? '指派店员、协调工位、审批转交与复核结果' : '确认接单后由你负责，系统自动建单并分配工位'">
       <template #actions>
-        <StatusChip v-if="pendingCount" :label="`${pendingCount} 个待接单`" tone="warn" dot />
-        <el-button @click="refresh">刷新</el-button>
+        <StatusChip v-if="pendingAppointments.length" :label="`${pendingAppointments.length} 个待接预约`" tone="warn" dot />
+        <el-button @click="refreshTab">刷新</el-button>
+        <el-button type="primary" @click="createVisible = true">{{ isAdmin ? '建单并指派' : '新建工单' }}</el-button>
       </template>
     </PageHeader>
 
-    <section class="toolbar hmi-card">
-      <el-radio-group v-model="statusFilter" @change="changeStatus">
-        <el-radio-button value="">全部</el-radio-button>
-        <el-radio-button value="pending">待接单</el-radio-button>
-        <el-radio-button value="accepted">已接单</el-radio-button>
-        <el-radio-button value="completed">已完成</el-radio-button>
-        <el-radio-button value="cancelled">已取消</el-radio-button>
-      </el-radio-group>
-      <el-input v-model="keyword" placeholder="搜索工单号 / 车主 / 车辆 / 摘要" clearable class="search" aria-label="搜索工单" />
-    </section>
+    <el-tabs v-model="activeTab" class="tabs">
+      <el-tab-pane :label="isAdmin ? '预约指派' : '待接预约'" name="appointments">
+        <AppointmentInbox :appointments="pendingAppointments" :loading="appointmentsLoading" :is-admin="isAdmin"
+          :bays="meta?.bays ?? ['1', '2', '3']" :technicians="technicians" @accepted="openOrder" @refresh="loadAppointments" />
+      </el-tab-pane>
+      <el-tab-pane :label="isAdmin ? '全店工单' : '我的工单'" name="orders">
+        <el-radio-group v-model="scope" aria-label="工单范围" class="order-scope">
+          <el-radio-button value="active">在办工单</el-radio-button>
+          <el-radio-button v-if="isAdmin" value="transfers">转交审批</el-radio-button>
+          <el-radio-button v-if="isAdmin" value="unassigned">待调度</el-radio-button>
+          <el-radio-button value="history">历史记录</el-radio-button>
+        </el-radio-group>
+        <section class="toolbar hmi-card">
+          <el-select v-model="statusFilter" placeholder="全部状态" clearable class="status-sel" aria-label="按状态筛选">
+            <el-option v-for="opt in visibleStatuses" :key="opt.value" :label="opt.label" :value="opt.value" />
+          </el-select>
+          <el-input
+            v-model="keyword"
+            placeholder="搜索工单号 / 客户 / 车牌"
+            clearable
+            class="search"
+            aria-label="搜索工单"
+            @keyup.enter="searchOrders" @clear="searchOrders"
+          />
+          <el-button @click="searchOrders">查询</el-button>
+          <span class="hmi-sub total">共 {{ ordersTotal }} 单</span>
+        </section>
 
-    <DataTable
-      :rows="rows"
-      :columns="columns"
-      :loading="loading"
-      empty-text="暂无预约工单"
-      mobile-title-key="id"
-      @row-click="openDetail"
-    >
-      <template #cell-id="{ row }">
-        <span class="hmi-mono id-cell">{{ row.id }}</span>
-      </template>
-      <template #cell-status="{ row }">
-        <StatusChip :label="String(row.status_label)" :tone="toneOf(row.status_tone)" dot />
-      </template>
-      <template #cell-summary="{ row }">
-        <div class="summary-cell">
-          <SeverityBadge v-if="row.severity" :severity="String(row.severity)" compact />
-          <span>{{ row.summary }}</span>
-        </div>
-      </template>
-      <template #actions="{ row }">
-        <el-button size="small" text type="primary" @click.stop="openDetail(row)">处理</el-button>
-      </template>
-    </DataTable>
+        <DataTable
+          :rows="rows"
+          :columns="columns"
+          :loading="ordersLoading"
+          empty-text="暂无工单"
+          mobile-title-key="order_no"
+          @row-click="onRowClick"
+        >
+          <template #cell-order_no="{ row }">
+            <span class="hmi-mono id-cell">{{ row.order_no }}</span>
+          </template>
+          <template #cell-status="{ row }">
+            <WorkOrderStatusBadge :status="row.status as WorkOrderStatus" />
+            <StatusChip v-if="row.needsAssignment" label="待调度" tone="warn" />
+            <StatusChip v-if="row.pendingTransfer" label="转交待审" tone="info" />
+          </template>
+          <template #cell-case="{ row }">
+            <StatusChip v-if="row.case === 'pending'" label="待批" tone="warn" />
+            <StatusChip v-else-if="row.case === 'approved'" label="已入库" tone="ok" />
+            <StatusChip v-else-if="row.case === 'rejected'" label="已驳回" tone="danger" />
+            <span v-else class="muted">—</span>
+          </template>
+          <template #actions="{ row }">
+            <el-button size="small" text type="primary" @click.stop="onRowClick(row)">{{ isAdmin ? (row.pendingTransfer ? '审批' : '查看') : '工作台' }}</el-button>
+          </template>
+        </DataTable>
+        <el-pagination v-if="ordersTotal > pageSize" v-model:current-page="page" :page-size="pageSize" :total="ordersTotal" layout="prev, pager, next" :pager-count="5" @current-change="loadOrders" />
+      </el-tab-pane>
 
-    <el-pagination
-      v-if="filtered.length > PAGE_SIZE"
-      class="pager"
-      layout="total, prev, pager, next"
-      :page-size="PAGE_SIZE"
-      :total="filtered.length"
-      :current-page="page"
-      @current-change="page = $event"
+      <el-tab-pane :label="isAdmin ? '全店排期' : '我的排期'" name="calendar">
+        <section class="toolbar hmi-card">
+          <el-date-picker v-model="calDate" type="date" format="YYYY-MM-DD" value-format="YYYY-MM-DD" class="date-pick" aria-label="选择日期" />
+          <el-button @click="loadCalendar">刷新</el-button>
+          <span class="hmi-sub total">点击时段进入工单工作台</span>
+        </section>
+        <section class="hmi-card cal-card">
+          <AppointmentCalendar
+            :date="calDate"
+            :bays="calendar.bays.length ? calendar.bays : ['1', '2', '3']"
+            :slots="calendar.slots"
+            :loading="calLoading"
+            @pick="onSlotPick"
+          />
+        </section>
+      </el-tab-pane>
+
+    </el-tabs>
+
+    <CreateWorkOrderDialog
+      v-model="createVisible"
+      :bays="meta?.bays ?? ['1', '2', '3']"
+      :technicians="technicians"
+      :slots="calendar.slots"
+      :default-date="activeTab === 'calendar' ? calDate : ''"
+      @created="onCreated"
     />
-
-    <el-drawer v-model="drawerVisible" :title="detail ? `工单 #${detail.id}` : ''" size="min(96vw, 500px)">
-      <template v-if="detail">
-        <div class="detail-head">
-          <div>
-            <p class="owner">{{ detail.owner_name }} · {{ detail.vehicle || '未关联车辆' }}</p>
-            <p class="hmi-sub">到店时间 {{ fmtTime(detail.appointment_time) }}</p>
-          </div>
-          <StatusChip :label="STATUS_META[detail.status].label" :tone="STATUS_META[detail.status].tone" dot />
-        </div>
-
-        <section v-if="detailCard" class="detail-block summary-card">
-          <h3>AI 诊断摘要卡（始终可见）</h3>
-          <div class="summary-line">
-            <SeverityBadge :severity="detailCard.severity" />
-            <span>{{ detailCard.summary || '（无诊断结论）' }}</span>
-          </div>
-          <ul v-if="detailCard.hypotheses.length">
-            <li v-for="h in detailCard.hypotheses" :key="h">{{ h }}</li>
-          </ul>
-          <ol v-if="detailCard.steps.length">
-            <li v-for="s in detailCard.steps" :key="s">{{ s }}</li>
-          </ol>
-          <p v-if="detailCard.pending_checks.length" class="muted">
-            待确认：{{ detailCard.pending_checks.join('；') }}
-          </p>
-          <p v-if="detailCard.note" class="muted">车主说明：{{ detailCard.note }}</p>
-        </section>
-
-        <section class="detail-block">
-          <h3>对话记录</h3>
-          <div v-if="dialogMessages.length" class="dialog-list">
-            <div v-for="(m, i) in dialogMessages" :key="i" class="msg" :class="m.role">
-              <span class="msg-role">{{ m.role === 'user' ? '车主' : 'AI' }}</span>
-              <span>{{ m.content }}</span>
-            </div>
-          </div>
-          <p v-else class="muted">{{ dialogBlocked || '暂无对话' }}</p>
-        </section>
-
-        <section v-if="detail.status === 'pending'" class="detail-block">
-          <h3>接单（可改约时间）</h3>
-          <el-date-picker v-model="acceptForm.time" type="datetime" format="YYYY-MM-DD HH:mm" placeholder="确认/修改到店时间" class="full" />
-          <el-input v-model="acceptForm.note" class="gap-top" placeholder="备注（如：备件已备）" maxlength="500" />
-          <div class="actions">
-            <el-button type="primary" @click="accept">确认接单</el-button>
-            <el-button type="danger" plain @click="cancel(detail)">取消工单</el-button>
-          </div>
-        </section>
-
-        <section v-if="detail.status === 'accepted'" class="detail-block">
-          <h3>服务完成 · 回填结果</h3>
-          <el-input v-model="completeForm.result" type="textarea" :rows="3" maxlength="2000" placeholder="维修/验证结果，回填后将同步车主" />
-          <div class="actions">
-            <el-button type="primary" @click="complete">提交并完成工单</el-button>
-            <el-button type="danger" plain @click="cancel(detail)">取消工单</el-button>
-          </div>
-        </section>
-
-        <section v-if="detail.status === 'completed'" class="detail-block">
-          <h3>维修结果</h3>
-          <p>{{ detail.repair_result || '未填写' }}</p>
-          <div class="actions">
-            <el-button v-if="detail.session_id" @click="settleCase(detail)">提交案例待批</el-button>
-            <el-button type="primary" plain @click="router.push(`/report/appointment/${detail.id}`)">查看 / 打印报告</el-button>
-          </div>
-        </section>
-      </template>
-    </el-drawer>
   </div>
 </template>
 
 <style scoped>
+.order-scope { gap: 0.4rem; margin-block-end: 0.8rem; }
+
+.tabs {
+  margin-block-start: -0.2rem;
+}
+
 .toolbar {
   display: flex;
   align-items: center;
-  gap: 0.6rem;
+  gap: 0.5rem;
   flex-wrap: wrap;
   padding: 0.7rem 0.8rem;
+  margin-block-end: 0.7rem;
+}
+
+.status-sel {
+  inline-size: 150px;
 }
 
 .search {
-  margin-inline-start: auto;
   inline-size: min(100%, 280px);
+}
+
+.date-pick {
+  inline-size: 160px;
+}
+
+.total {
+  margin-inline-start: auto;
+}
+
+.cal-card {
+  padding: 0.8rem 0.9rem;
 }
 
 .id-cell {
@@ -375,114 +349,20 @@ onMounted(refresh)
   font-weight: 600;
 }
 
-.summary-cell {
-  display: flex;
-  align-items: center;
-  gap: 0.35rem;
-  flex-wrap: wrap;
-  font-size: var(--hmi-fs-2);
-  color: var(--hmi-text-2);
-}
-
-.pager {
-  margin-block-start: 0.7rem;
-  justify-content: flex-end;
-}
-
-.detail-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 0.6rem;
-  padding-block-end: 0.6rem;
-  border-block-end: 1px solid var(--hmi-line-soft);
-}
-
-.owner {
-  font-size: var(--hmi-fs-4);
-  font-weight: 600;
-}
-
-.detail-block {
-  margin-block-start: 0.9rem;
-}
-
-.detail-block h3 {
-  font-size: var(--hmi-fs-3);
-  font-weight: 650;
-  margin-block-end: 0.4rem;
-}
-
-.summary-line {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-  flex-wrap: wrap;
-  font-size: var(--hmi-fs-2);
-  color: var(--hmi-text-2);
-}
-
-.summary-card ul,
-.summary-card ol {
-  margin: 0.3rem 0 0.3rem 1.2rem;
-  font-size: var(--hmi-fs-2);
-  color: var(--hmi-text-2);
-}
-
 .muted {
   color: var(--hmi-text-3);
   font-size: var(--hmi-fs-2);
 }
 
-.dialog-list {
-  display: flex;
-  flex-direction: column;
-  gap: 0.35rem;
-  max-block-size: 35vh;
-  overflow-y: auto;
-}
-
-.msg {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  padding: 0.4rem 0.55rem;
-  border-radius: var(--hmi-radius-sm);
-  margin-block-end: 0.2rem;
-  background: var(--hmi-surface);
-  font-size: var(--hmi-fs-2);
-  color: var(--hmi-text-2);
-  white-space: pre-wrap;
-}
-
-.msg.user {
-  background: var(--hmi-accent-soft);
-}
-
-.msg-role {
-  font-size: var(--hmi-fs-1);
-  color: var(--hmi-text-3);
-}
-
-.actions {
-  display: flex;
-  gap: 0.5rem;
-  margin-block-start: 0.6rem;
-  flex-wrap: wrap;
-}
-
-.gap-top {
-  margin-block-start: 0.5rem;
-}
-
-.full {
-  inline-size: 100%;
-}
-
 @media (max-width: 640px) {
-  .search {
-    margin-inline-start: 0;
+  .search,
+  .status-sel,
+  .date-pick {
     inline-size: 100%;
+  }
+
+  .total {
+    margin-inline-start: 0;
   }
 }
 </style>

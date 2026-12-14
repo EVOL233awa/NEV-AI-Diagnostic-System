@@ -112,13 +112,18 @@ async function submit(): Promise<void> {
   }
 }
 
+function notifyReassignment(count?: number): void {
+  if (count) ElMessage.warning(`有 ${count} 张在办工单需要重新指派，请进入「预约工单 → 全店工单 → 待调度」。`)
+}
+
 async function toggleDisabled(row: Record<string, unknown>): Promise<void> {
   const user = userOf(row)
   if (!user) return
   const action = user.disabled ? '启用' : '停用'
   try {
     await ElMessageBox.confirm(`确认${action}账号 ${user.username}？`, '确认')
-    await updateAdminUser(user.id, { disabled: !user.disabled })
+    const result = await updateAdminUser(user.id, { disabled: !user.disabled })
+    notifyReassignment(result.affected_orders)
     ElMessage.success(`已${action}`)
     await refresh()
   } catch (e) {
@@ -145,7 +150,8 @@ async function changeRole(row: Record<string, unknown>, role: string): Promise<v
   if (!user || role === user.role) return
   try {
     await ElMessageBox.confirm(`确认把 ${user.username} 的角色改为 ${ROLE_LABEL[role as keyof typeof ROLE_LABEL]}？`, '改角色')
-    await updateAdminUser(user.id, { role })
+    const result = await updateAdminUser(user.id, { role })
+    notifyReassignment(result.affected_orders)
     ElMessage.success('角色已更新')
     await refresh()
   } catch (e) {

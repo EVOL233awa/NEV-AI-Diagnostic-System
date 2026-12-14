@@ -156,6 +156,10 @@ def provider_label(base_url: str) -> str:
 
 
 def get_main_provider() -> LLMProvider:
+    if settings.raw.get("demo_replay") is True:
+        from backend.core.providers.replay import ReplayProvider
+
+        return ReplayProvider()
     ds = settings.deepseek
     return LLMProvider(
         base_url=str(ds.get("base_url") or "https://api.deepseek.com").rstrip("/"),
@@ -170,6 +174,8 @@ def get_aux_provider() -> LLMProvider:
     aux_key 为空回退 main_key；独立 key 只用于避免辅助任务与主对话抢限流，
     不改变模型种类。
     """
+    if settings.raw.get("demo_replay") is True:
+        return get_main_provider()
     ds = settings.deepseek
     return LLMProvider(
         base_url=str(ds.get("base_url") or "https://api.deepseek.com").rstrip("/"),

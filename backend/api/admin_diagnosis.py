@@ -12,10 +12,18 @@ from datetime import datetime
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import and_, case, distinct, func, or_, select
+from sqlalchemy import and_, case, func, or_, select
 
 from backend.api.deps import DbSession, require_roles
 from backend.core.agent.runner import VALID_STAGES, normalize_diag
+from backend.core.diagnosis import (
+    EVIDENCE_LINKED,
+    EVIDENCE_WEB_PENDING,
+    evidence_status,
+    latest_usable_diag,
+    latest_usable_diags,
+    session_evidence,
+)
 from backend.db.models import (
     AuditLog,
     Message,
@@ -86,19 +94,8 @@ def _stage_info(db, session: ChatSession) -> dict:
 
 
 def _latest_diags(db, session_ids: list[int]) -> dict[int, dict]:
-    """每个会话最新一条结构化诊断：按 message.id 升序遍历，后写入的即最新。"""
-    if not session_ids:
-        return {}
-    rows = db.execute(
-        select(Message.session_id, Message.diag_json)
-        .where(Message.session_id.in_(session_ids), Message.diag_json.is_not(None))
-        .order_by(Message.id)
-    ).all()
-    latest: dict[int, dict] = {}
-    for session_id, diag in rows:
-        if isinstance(diag, dict):
-            latest[int(session_id)] = normalize_diag(diag)
-    return latest
+    """每个会话当前可用的结构化诊断（已剔除最近一次 outcome=incomplete 的会话）。"""
+    return latest_usable_diags(db, session_ids)
 
 
 def _counts(db, session_ids: list[int]) -> dict[int, tuple[int, int]]:
@@ -150,6 +147,7 @@ def _session_row(session: ChatSession, owner: User | None, vehicle: VehicleProfi
         "vehicle": _vehicle_view(vehicle, shared),
         "severity": (diag or {}).get("severity", ""),
         "summary": (diag or {}).get("summary", ""),
+        "outcome": (diag or {}).get("outcome", ""),
         "message_count": counts[0],
         "evidence_count": counts[1],
         "stage": stage["stage"],
@@ -246,27 +244,35 @@ def diagnosis_overview(
             ChatSession.tenant_id == tid, ChatSession.status == "active"
         )
     ).scalar() or 0)
-    conclusion_sessions = int(db.execute(
-        select(func.count(distinct(Message.session_id)))
-        .join(ChatSession, Message.session_id == ChatSession.id)
-        .where(ChatSession.tenant_id == tid, Message.diag_json.is_not(None))
-    ).scalar() or 0)
+    # 结论统计口径：用每会话「当前可用结论」而非任意历史 diag_json——
+    # 工具耗尽仍未产出结论（outcome=incomplete）的会话不算已出结论。
+    diag_session_ids = [
+        int(sid) for (sid,) in db.execute(
+            select(Message.session_id)
+            .join(ChatSession, Message.session_id == ChatSession.id)
+            .where(ChatSession.tenant_id == tid, Message.diag_json.is_not(None))
+            .distinct()
+        ).all()
+    ]
+    usable = latest_usable_diags(db, diag_session_ids)
+    conclusion_sessions = len(usable)
 
-    diag_rows = db.execute(
-        select(Message.diag_json)
-        .join(ChatSession, Message.session_id == ChatSession.id)
-        .where(ChatSession.tenant_id == tid, Message.diag_json.is_not(None))
-    ).scalars().all()
+    # 假设关联率只认「当前会话真实知识库证据」：臆造编号(E999)与纯网页证据均不计关联，
+    # 避免虚假证据抬高关联率。
     hypotheses_total = 0
     hypotheses_linked = 0
-    for row in diag_rows:
-        if not isinstance(row, dict):
-            continue
-        diag = normalize_diag(row)
+    hypotheses_web_pending = 0
+    for session_id, diag in usable.items():
+        evidence_map = session_evidence(db, session_id)
         for item in diag.get("hypotheses", []):
+            if not isinstance(item, dict):
+                continue
             hypotheses_total += 1
-            if item.get("evidence_ids"):
+            status = evidence_status(item.get("evidence_ids") or item.get("evidence"), evidence_map)
+            if status == EVIDENCE_LINKED:
                 hypotheses_linked += 1
+            elif status == EVIDENCE_WEB_PENDING:
+                hypotheses_web_pending += 1
 
     return {
         "today_sessions": today_sessions,
@@ -276,6 +282,7 @@ def diagnosis_overview(
         "conclusion_rate": round(conclusion_sessions / total_sessions, 3) if total_sessions else 0.0,
         "hypotheses_total": hypotheses_total,
         "hypotheses_linked": hypotheses_linked,
+        "hypotheses_web_pending": hypotheses_web_pending,
         "evidence_link_rate": round(hypotheses_linked / hypotheses_total, 3) if hypotheses_total else 0.0,
         "evidence_total": int(db.execute(
             select(func.count(RetrievalTrace.id)).where(RetrievalTrace.tenant_id == tid)
@@ -374,11 +381,14 @@ def diagnosis_detail(
         for hypothesis in diag.get("hypotheses", []):
             ids = hypothesis.get("evidence_ids", [])
             linked = [trace_by_key[key] for key in ids if key in trace_by_key]
+            # 只有命中真实「知识库」证据才算有效关联；仅网页证据待人工确认
+            has_kb = any(item["kind"] == "kb" for item in linked)
             evidence_map.append({
                 "message_id": message["id"],
                 "title": hypothesis.get("title", ""),
                 "evidence": linked,
-                "linked": bool(linked),
+                "linked": has_kb,
+                "web_only": bool(linked) and not has_kb,
             })
 
     db.add(AuditLog(
@@ -389,8 +399,9 @@ def diagnosis_detail(
     db.commit()
 
     notes = session.case_notes if isinstance(session.case_notes, dict) else {}
+    session_diag = latest_usable_diag(db, session.id)
     # 状态卡除阶段外都是车主原话派生（vehicle 可能含 VIN，symptoms/checked/pending 是症状描述）：
-    # 未授权只保留阶段字段，标题与车牌/VIN 同样不下发。
+    # 未授权只保留阶段字段，标题与车牌/VIN 同样不下发；下划线开头的内部标记不对外返回。
     return {
         "session": {
             "id": session.id,
@@ -398,9 +409,13 @@ def diagnosis_detail(
             "status": session.status,
             "channel": session.channel,
             "vehicle_id": session.vehicle_id,
-            "case_notes": notes if raw_included else {
-                key: notes[key] for key in ("stage", "stage_history") if key in notes
-            },
+            "outcome": (session_diag or {}).get("outcome", ""),
+            "case_notes": (
+                {k: v for k, v in notes.items() if not str(k).startswith("_")}
+                if raw_included else {
+                    key: notes[key] for key in ("stage", "stage_history") if key in notes
+                }
+            ),
             "created_at": _iso(session.created_at),
             "updated_at": _iso(session.updated_at),
             "stage": stage["stage"],

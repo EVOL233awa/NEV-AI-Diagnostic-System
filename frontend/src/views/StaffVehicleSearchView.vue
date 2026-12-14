@@ -44,7 +44,7 @@ const columns: TableColumn[] = [
 const rows = computed<Record<string, unknown>[]>(() =>
   results.value.map((vehicle) => ({
     ...vehicle,
-    title: [vehicle.brand, vehicle.model_name, vehicle.model_year].filter(Boolean).join(' ') || '未命名车辆',
+    title: [vehicle.brand, vehicle.model_name, vehicle.model_year, vehicle.trim_name].filter(Boolean).join(' ') || '未命名车辆',
     latest: vehicle.history?.[0] ?? null,
     latest_severity: vehicle.history?.[0]?.severity ?? '',
     latest_stage: vehicle.history?.[0]?.stage ?? null,
@@ -194,6 +194,13 @@ function extractError(e: unknown): string {
         {{ historyVehicle ? [historyVehicle.brand, historyVehicle.model_name, historyVehicle.plate_no].filter(Boolean).join(' ') : '' }}
         <span class="muted">共 {{ historyTotal }} 次</span>
       </p>
+      <section v-if="historyVehicle?.repairs?.length">
+        <h3>已复核维修记录</h3>
+        <div v-for="repair in historyVehicle.repairs" :key="repair.id" class="history-row">
+          <router-link :to="`/staff/work-orders/${repair.id}`">{{ fmtIso(repair.completed_at) }} · {{ repair.rework ? '返修' : '维修' }}</router-link>
+          <p class="history-text">{{ repair.result }}</p>
+        </div>
+      </section>
       <p class="hmi-sub drawer-note">仅展示诊断摘要与阶段，不含车主对话原文；原文随预约工单授权。</p>
       <div v-loading="historyLoading" class="full-history">
         <EmptyState v-if="!historyLoading && historyItems.length === 0" title="暂无历史诊断" compact />

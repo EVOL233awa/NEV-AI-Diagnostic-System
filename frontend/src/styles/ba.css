@@ -23,6 +23,7 @@ html.ba {
   --ba-paper: #ffffff;
   --ba-popup: #f0f0f0;
   --ba-yellow: #ffee00;
+  --ba-confirm: #ffd340;
   --ba-line: #d4e2eb;
   --ba-title-font: 'NEV Rounded Title', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif;
 
@@ -230,10 +231,10 @@ html.ba body .page-header .titles {
   gap: 0.5rem;
 }
 
-html.ba .page-header .back {
-  border-color: var(--ba-line);
-  background: var(--ba-pale);
-  color: var(--ba-navy);
+html.ba .page-header .back,
+html.ba .topbar .menu-btn {
+  inline-size: 44px;
+  block-size: 44px;
 }
 
 html.ba .skip-link {
@@ -285,7 +286,6 @@ html.ba .topbar .titles h1 {
   color: var(--ba-ink);
 }
 
-html.ba .topbar .menu-btn,
 html.ba .topbar .status,
 html.ba .topbar .user {
   border-color: var(--ba-line);
@@ -293,8 +293,20 @@ html.ba .topbar .user {
   color: var(--ba-navy);
 }
 
-html.ba .topbar .user:hover,
-html.ba .topbar .menu-btn:hover {
+html.ba .topbar .user {
+  min-block-size: 44px;
+}
+
+html.ba .chat-head .mobile-only {
+  min-inline-size: 44px;
+  min-block-size: 44px;
+  padding: 0;
+  color: var(--ba-navy);
+  background: var(--ba-pale);
+  border-radius: 6px;
+}
+
+html.ba .topbar .user:hover {
   border-color: var(--ba-cyan);
   color: var(--ba-ink);
 }
@@ -469,7 +481,7 @@ html.ba .more-item.active {
 }
 
 /* ───────── 按钮：四种填充，10° 斜角只作用在背景层 ───────── */
-html.ba .el-button {
+html.ba :is(.el-button, :where(.page-header) .back, :where(.topbar) .menu-btn) {
   --ba-button-angle: -10deg;
   --ba-button-fill: var(--ba-pale);
   position: relative;
@@ -479,23 +491,26 @@ html.ba .el-button {
   background: transparent;
   color: var(--ba-ink);
   font-weight: 700;
-  letter-spacing: -0.01em;
+  font-family: var(--ba-title-font);
+  letter-spacing: -0.025em;
   transition: transform 167ms cubic-bezier(0.42, 0.34, 0.12, 1);
 }
 
-html.ba .el-button::before {
+html.ba :is(.el-button, :where(.page-header) .back, :where(.topbar) .menu-btn)::before {
   content: '';
   position: absolute;
   inset: 0;
+  pointer-events: none;
   z-index: -1;
   border-radius: 4px;
   background: var(--ba-button-fill);
+  border: 1px solid var(--ba-button-edge, transparent);
   box-shadow: 0 3px 5px rgba(45, 76, 114, 0.15);
   transform: skewX(var(--ba-button-angle));
   transition: filter 120ms ease;
 }
 
-html.ba .el-button::after {
+html.ba :is(.el-button, :where(.page-header) .back, :where(.topbar) .menu-btn)::after {
   content: '';
   position: absolute;
   inset: 2px;
@@ -506,47 +521,75 @@ html.ba .el-button::after {
   pointer-events: none;
 }
 
-html.ba .el-button:hover:not(:disabled):not(.is-disabled)::before {
+html.ba :is(.el-button, :where(.page-header) .back, :where(.topbar) .menu-btn):hover:not(:disabled):not(.is-disabled)::before {
   filter: brightness(1.04);
 }
 
-html.ba .el-button:active:not(:disabled):not(.is-disabled) {
+html.ba :is(.el-button, :where(.page-header) .back, :where(.topbar) .menu-btn):active:not(:disabled):not(.is-disabled) {
   transform: scale(0.95);
 }
 
-html.ba .el-button--primary {
-  --ba-button-fill: var(--ba-cyan);
-  color: var(--ba-ink);
+html.ba .el-button:not(.is-link, .is-text, .is-circle) {
+  min-block-size: 44px;
+  max-inline-size: 100%;
+  block-size: auto;
+  line-height: 1.35;
+  white-space: normal;
 }
 
+@media (min-width: 769px) and (pointer: fine) {
+  html.ba .el-button.el-button--small:not(.is-link, .is-text, .is-circle) {
+    min-block-size: 36px;
+  }
+}
+
+html.ba .el-button--primary,
 html.ba .el-button--success,
-html.ba .el-button--warning,
-html.ba .el-button--danger,
-html.ba .el-button--info {
-  --ba-button-fill: var(--ba-paper);
-}
-
-/* 语义色只走文字，不做红色“危险”按钮底色，也不加描边：
-   描边在技能里只给藏青、深蓝和灰，语义按钮一律白底 */
-html.ba .el-button--success {
-  color: var(--hmi-ok);
-}
-
 html.ba .el-button--warning {
-  color: var(--hmi-warn);
+  --ba-button-fill: var(--ba-cyan);
+}
+
+/* 以动作而非组件的 success/warning 类型判断是否为关键确认。 */
+html.ba .el-button.action-confirm {
+  --ba-button-fill: var(--ba-confirm);
+  color: var(--ba-navy);
 }
 
 html.ba .el-button--danger {
-  color: var(--hmi-danger);
+  --ba-button-fill: var(--ba-paper);
+  --ba-button-edge: #a6bbcf;
+  color: var(--ba-navy);
 }
 
-html.ba .el-button--info {
-  color: var(--hmi-text-2);
+html.ba .el-button.emergency-entry {
+  --ba-button-fill: var(--ba-confirm);
+  color: #921b1b;
+}
+
+html.ba button:focus-visible {
+  outline: 2px solid var(--ba-navy);
+  outline-offset: 3px;
+}
+
+/* 弹窗回焦时沿斜面标记键盘焦点，避免矩形外框盖住相邻操作。 */
+html.ba .el-button:not(.is-link, .is-text):focus-visible {
+  outline-color: transparent;
+}
+
+html.ba .el-button:not(.is-link, .is-text):focus-visible::before {
+  box-shadow: inset 0 -4px #005b91, 0 3px 5px rgba(45, 76, 114, 0.15);
+}
+
+@media (forced-colors: active) {
+  html.ba button:focus-visible,
+  html.ba .el-button:not(.is-link, .is-text):focus-visible { outline-color: Highlight; }
+  html.ba .el-button::before { border-color: ButtonText; }
 }
 
 html.ba .el-button.is-disabled,
 html.ba .el-button:disabled {
   --ba-button-fill: #dce3e9;
+  --ba-button-edge: transparent;
   color: #617386;
   cursor: not-allowed;
 }
@@ -571,6 +614,11 @@ html.ba .el-button.is-circle {
   border-radius: 50%;
 }
 
+html.ba .el-button:is(.is-circle, .is-round)::before,
+html.ba .el-button:is(.is-circle, .is-round)::after {
+  border-radius: inherit;
+}
+
 html.ba .el-button.is-text,
 html.ba .el-button.is-link {
   --ba-button-angle: 0deg;
@@ -587,12 +635,57 @@ html.ba .el-button.is-link::after {
 html.ba .el-button.is-text:hover:not(:disabled):not(.is-disabled),
 html.ba .el-button.is-link:hover:not(:disabled):not(.is-disabled) {
   background: var(--ba-pale);
-  color: #168dc3;
+  color: var(--ba-ink);
+  text-decoration: underline;
 }
 
-html.ba .el-button.is-text.el-button--danger,
-html.ba .el-button.is-link.el-button--danger {
+html.ba .el-button:is(.is-text, .is-link).el-button--danger:not(:disabled, .is-disabled) {
   color: var(--hmi-danger);
+}
+
+html.ba .el-button:is(.is-link, .is-text):is(:disabled, .is-disabled) {
+  color: #617386;
+}
+
+/* 卡片和选项保持平直，不把列表行做成斜切按钮。 */
+html.ba button:is(.quick, .result, .ip-report, .doc-item, .session-item, .result-row, .history-row) {
+  color: var(--ba-ink);
+  background: var(--ba-paper);
+  border-color: var(--ba-line);
+}
+
+html.ba button:is(.quick, .result, .ip-report, .doc-item, .session-item, .result-row, .history-row):is(:hover, .active, .is-active) {
+  background: var(--ba-pale);
+  border-color: var(--ba-cyan);
+  box-shadow: inset 4px 0 var(--ba-cyan);
+}
+
+html.ba button:is(.suggest-chip, .quick-chip, .opt-chip, .history-toggle, .voice-btn) {
+  min-block-size: 44px;
+  background: var(--ba-pale);
+  color: var(--ba-navy);
+  border: 1px solid var(--ba-line);
+  font-weight: 600;
+}
+
+html.ba button.history-toggle {
+  padding: 0.4rem 0.8rem;
+  border-radius: 6px;
+}
+
+html.ba button:is(.suggest-chip, .quick-chip, .opt-chip, .history-toggle, .voice-btn):hover:not(:disabled),
+html.ba button.opt-chip.active {
+  color: var(--ba-ink);
+  background: var(--ba-cyan);
+  border-color: var(--ba-icon);
+}
+
+html.ba button.opt-chip.active { font-weight: 800; }
+
+html.ba button.voice-btn.recording:not(:disabled) {
+  background: var(--ba-paper);
+  color: var(--hmi-danger);
+  border-color: currentColor;
 }
 
 html.ba .el-button-group .el-button {
@@ -874,6 +967,17 @@ html.ba .el-drawer__title {
   color: var(--ba-ink);
 }
 
+html.ba .el-drawer__close-btn {
+  position: absolute;
+  inset-inline-end: 8px;
+  inset-block-start: 50%;
+  transform: translateY(-50%);
+  inline-size: 44px;
+  block-size: 44px;
+  color: var(--ba-ink);
+  font-size: 20px;
+}
+
 html.ba .el-drawer__body {
   flex: 1 1 auto;
   min-block-size: 0;
@@ -1074,10 +1178,7 @@ html.ba .typing {
   animation: none;
 }
 
-/* 诊断卡里的预约入口是这张卡唯一的操作，按主操作（青蓝）渲染；
-   按钮底色只有青蓝/浅蓝/白/黄四种，语义色只走文字，卡片本身是白底，
-   白底加描边的按钮在这里读不出形状。type="warning" 在其他外观下不变。
-   尺寸按技能默认按钮：触控热区不低于 44px，小号只用于桌面密集区。 */
+/* 诊断卡的预约入口即使使用小号按钮，也保留完整触控面积。 */
 html.ba .el-button.book-btn:not(:disabled):not(.is-disabled) {
   --ba-button-fill: var(--ba-cyan);
   min-block-size: 44px;
@@ -1112,7 +1213,7 @@ html.ba .ba-fx-host {
     animation: none;
   }
 
-  html.ba .el-button {
+  html.ba :is(.el-button, :where(.page-header) .back, :where(.topbar) .menu-btn) {
     transition: none;
   }
 }

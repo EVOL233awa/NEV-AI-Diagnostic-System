@@ -15,12 +15,15 @@ from backend.api import cases as cases_api
 from backend.api import dtc as dtc_api
 from backend.api import chat as chat_api
 from backend.api import kb as kb_api
+from backend.api import inspection_reports
 from backend.api import appointments as appointments_api
 from backend.api import stats as stats_api
 from backend.api import admin_users as admin_users_api
 from backend.api import superadmin as superadmin_api
 from backend.api import system as system_api
 from backend.api import vehicles as vehicles_api
+from backend.api import work_orders as work_orders_api
+from backend.backup import lifespan
 from backend.config import APP_TITLE, APP_VERSION, FRONTEND_DIST, settings
 from backend.db.base import init_db
 from backend.seed.seed import ensure_seed
@@ -51,7 +54,7 @@ def _mount_frontend(app: FastAPI) -> None:
 
 
 def create_app() -> FastAPI:
-    app = FastAPI(title=APP_TITLE, version=APP_VERSION)
+    app = FastAPI(title=APP_TITLE, version=APP_VERSION, lifespan=lifespan)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
@@ -114,6 +117,8 @@ def create_app() -> FastAPI:
     app.include_router(chat_api.router)
     app.include_router(cases_api.router)
     app.include_router(appointments_api.router)
+    app.include_router(work_orders_api.router)
+    app.include_router(inspection_reports.router)
     app.include_router(vehicles_api.router)
     app.include_router(admin_users_api.router)
     app.include_router(superadmin_api.router)

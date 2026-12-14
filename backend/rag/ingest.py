@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 from sqlalchemy import delete as sa_delete
@@ -16,9 +17,12 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.db.models import KbChunk, KbDocument
-from backend.rag import vecstore
+from backend.rag import vecstore, vehicle_scope
 from backend.rag.bm25 import bm25_index
 from backend.rag.embedder import Embedder, EmbedderUnavailable
+
+# update_document 的 applicability 三态：不传（不改）/ 传 None（清空）/ 传 dict（覆盖）
+_UNSET: object = object()
 
 MAX_CHUNK_CHARS = 600
 MIN_CHUNK_CHARS = 40
@@ -163,13 +167,16 @@ def ingest_document(
     markdown_text: str | None = None,
     file_bytes: bytes | None = None,
     file_kind: str = "",
+    applicability: dict | None = None,
     embedder: Embedder | None = None,
     min_chunk_chars: int = MIN_CHUNK_CHARS,
 ) -> tuple[KbDocument, list[KbChunk]]:
     """解析并入库一个文档。返回 (文档, 块列表)。抛 EmbedderUnavailable 时文档记 failed。
 
     min_chunk_chars：案例等短文档传 1，避免最小块长把整篇过滤成 0 块。
+    applicability：车型适用范围（vehicle_scope 规范化）；None＝通用知识。
     """
+    normalized_applicability = vehicle_scope.normalize_applicability(applicability)
     suffix = Path(filename).suffix.lower() if filename else file_kind
     if markdown_text is not None:
         parsed = parse_markdown(markdown_text, min_chars=min_chunk_chars)
@@ -191,6 +198,7 @@ def ingest_document(
         source_url=source_url,
         source_note=source_note,
         status="parsing",
+        applicability=normalized_applicability,
     )
     db.add(doc)
     db.flush()
@@ -241,6 +249,68 @@ def delete_document(db: Session, document_id: int) -> bool:
     db.delete(doc)
     db.commit()
     return True
+
+
+def update_document(
+    db: Session,
+    document_id: int,
+    *,
+    title: str | None = None,
+    category: str | None = None,
+    source_url: str | None = None,
+    source_note: str | None = None,
+    applicability: object = _UNSET,
+) -> KbDocument | None:
+    """编辑文档元数据（不重新分块/嵌入）。
+
+    applicability 用三态：不传（默认 _UNSET，不改）/ 传 None（清空为通用）/ 传 dict（覆盖）。
+    改类别时 BM25 内存索引缓存的块类别会过期，重建一次保持一致。
+    """
+    doc = db.get(KbDocument, document_id)
+    if doc is None:
+        return None
+    category_changed = False
+    if title is not None:
+        doc.title = title.strip()
+    if category is not None and category != doc.category:
+        doc.category = category
+        category_changed = True
+    if source_url is not None:
+        doc.source_url = source_url.strip()
+    if source_note is not None:
+        doc.source_note = source_note.strip()
+    if applicability is not _UNSET:
+        doc.applicability = vehicle_scope.normalize_applicability(applicability)  # type: ignore[arg-type]
+    db.commit()
+    if category_changed:
+        bm25_index.rebuild(db)
+    return doc
+
+
+def set_review(
+    db: Session,
+    document_id: int,
+    status: str,
+    *,
+    reviewer_id: int | None = None,
+    note: str | None = None,
+) -> KbDocument | None:
+    """管理员审核：写入 applicability 的审核范围字段（不改车型范围本身）。"""
+    if status not in vehicle_scope.REVIEW_STATUSES:
+        raise ValueError(f"审核状态不合法：{status}")
+    doc = db.get(KbDocument, document_id)
+    if doc is None:
+        return None
+    current = dict(doc.applicability) if isinstance(doc.applicability, dict) else {}
+    current["review_status"] = status
+    if reviewer_id is not None:
+        current["reviewed_by"] = int(reviewer_id)
+    current["reviewed_at"] = datetime.now().isoformat(timespec="seconds")
+    if note is not None:
+        current["review_note"] = note.strip()
+    doc.applicability = vehicle_scope.normalize_applicability(current)
+    db.commit()
+    return doc
 
 
 def export_chunks_json(chunks: list[KbChunk]) -> str:

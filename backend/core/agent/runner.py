@@ -31,6 +31,11 @@ from backend.core.providers.llm import (
     get_main_provider,
     provider_label,
 )
+from backend.core.diagnosis import (
+    finalize_outcome,
+    session_evidence,
+    with_diag_marker,
+)
 from backend.core.tools.registry import (
     EvidenceAllocator,
     ToolContext,
@@ -150,6 +155,18 @@ UPDATE_CASE_NOTES_SPEC = {
                     "type": "array", "items": {"type": "string"},
                     "description": "仍待确认的事项（追加式；已确认的不要再留）",
                 },
+                "confirm_pending": {
+                    "type": "array", "items": {"type": "string"},
+                    "description": "待办确认：已查证清楚的待办事项，从 pending 移入 checked（追加式）。仅代表「模型依据证据确认」，不等同人工复核。",
+                },
+                "exclude": {
+                    "type": "array", "items": {"type": "string"},
+                    "description": "排除：已排除的故障假设/原因（追加式）。后续获得新信息可再次排除其它项。",
+                },
+                "reopen": {
+                    "type": "boolean",
+                    "description": "重新打开：新信息推翻了此前排除或已下的判断、需要重新诊断时置 true（也可在 exclude 里重列以纳入）。",
+                },
             },
         },
     },
@@ -157,6 +174,15 @@ UPDATE_CASE_NOTES_SPEC = {
 
 
 _EVIDENCE_KEY_RE = re.compile(r"^E\d{1,3}$")
+
+
+def _str_items(value: object) -> list[str]:
+    """把字符串或列表统一成去空白后的非空字符串列表（忽略非法类型）。"""
+    if isinstance(value, str):
+        value = [value]
+    if not isinstance(value, list):
+        return []
+    return [str(item).strip() for item in value if isinstance(item, (str, int, float)) and str(item).strip()]
 
 
 def _evidence_ids(value: object) -> list[str]:
@@ -318,7 +344,15 @@ class AgentRunner:
             session.status = "active"
 
     def _merge_case_notes(self, session: ChatSession, args: dict) -> None:
-        """update_case_notes 合并策略：字符串覆盖，列表追加去重（保序），阶段变化记历史。"""
+        """update_case_notes 合并策略：字符串覆盖，列表追加去重（保序），阶段变化记历史。
+
+        2.3.0 起支持三类诊断簿记：
+        - 待办确认（confirm_pending）：把已查清的 pending 项移入 checked，并标注「模型据证据确认」；
+        - 排除（exclude）：记录被排除的假设/原因；
+        - 重新打开（reopen）：新信息推翻旧判断时清掉排除态、允许继续。
+        这些只是模型的诊断记录，**不代表人工复核**：本方法只接受下列白名单键，模型即便传入
+        reviewed/human_reviewed 等人工复核字段也一律忽略，无法伪造人工复核结论。
+        """
         notes = dict(session.case_notes or {})
         stage = args.get("stage")
         if isinstance(stage, str) and stage in VALID_STAGES and notes.get("stage") != stage:
@@ -347,6 +381,43 @@ class AgentRunner:
                     if isinstance(item, str) and item.strip() and item.strip() not in merged:
                         merged.append(item.strip())
                 notes[key] = merged
+
+        # 待办确认：从 pending 移除已确认项，记入 checked（标注模型来源，区别于人工复核）
+        confirmed = _str_items(args.get("confirm_pending"))
+        if confirmed:
+            pending = [x for x in notes.get("pending", []) if isinstance(x, str)]
+            checked = [x for x in notes.get("checked", []) if isinstance(x, str)]
+            kept: list[str] = []
+            for item in pending:
+                if any(c == item or c in item for c in confirmed):
+                    tag = f"{item}（模型据证据确认）"
+                    if tag not in checked:
+                        checked.append(tag)
+                else:
+                    kept.append(item)
+            notes["pending"] = kept
+            notes["checked"] = checked
+
+        # 排除：追加被排除的假设/原因（去重保序）
+        excluded = _str_items(args.get("exclude"))
+        if excluded:
+            prev = [x for x in notes.get("excluded", []) if isinstance(x, str)]
+            for item in excluded:
+                if item not in prev:
+                    prev.append(item)
+            notes["excluded"] = prev
+
+        # 重新打开：清掉排除态并留痕，便于新信息推翻旧判断后继续
+        reopen = args.get("reopen")
+        if reopen:
+            # reopen 为字符串/列表时，视为要重新纳入的排除项
+            reopened_items = _str_items(reopen)
+            if reopened_items:
+                prev = [x for x in notes.get("excluded", []) if isinstance(x, str)]
+                notes["excluded"] = [x for x in prev if x not in reopened_items]
+            notes["reopened"] = True
+            notes["reopened_at"] = datetime.now().isoformat(timespec="seconds")
+
         session.case_notes = notes
 
     def _build_tail_block(self, db: Session, session: ChatSession) -> str:
@@ -360,8 +431,12 @@ class AgentRunner:
             return ""
         lines = ["[诊断状态卡（临时注入，不入对话历史；用 update_case_notes 工具维护）]"]
         if notes:
-            # stage_history 只服务管理员时间线，不进模型上下文（防长会话撑预算）
-            preview = {k: v for k, v in notes.items() if k != "stage_history"}
+            # stage_history 只服务管理员时间线，不进模型上下文（防长会话撑预算）；
+            # 下划线开头的键（如 _diag）是内部状态标记，同样不下发
+            preview = {
+                k: v for k, v in notes.items()
+                if k != "stage_history" and not str(k).startswith("_")
+            }
             lines.append(json.dumps(preview, ensure_ascii=False, indent=1))
         if vehicle_line:
             lines.append(f"[车辆档案]\n{vehicle_line}")
@@ -420,6 +495,14 @@ class AgentRunner:
                     snippet=item.snippet[:300],
                 )
             )
+
+    @staticmethod
+    def _evidence_map(db: Session, session: ChatSession, traces: list[TraceItem]) -> dict[str, str]:
+        """当前会话证据编号→类型映射（跨轮汇总 + 叠加本轮尚未落库的 traces）。"""
+        evidence = session_evidence(db, session.id)
+        for item in traces:
+            evidence.setdefault(item.evidence_key, item.kind)
+        return evidence
 
     async def run_turn(
         self,
@@ -506,6 +589,9 @@ class AgentRunner:
             if not tool_calls:
                 # 最终回复：落库 + 解析结构化诊断；证据链挂在最终 assistant 消息上
                 summary, diag = _split_summary_and_json(assistant_text)
+                if isinstance(diag, dict):
+                    # 写库前按当前会话有效证据计算 outcome（模型自带的 outcome 不可信）
+                    diag = finalize_outcome(diag, self._evidence_map(db, session, traces))
                 final_row = Message(
                     tenant_id=session.tenant_id,
                     session_id=session.id,
@@ -519,7 +605,11 @@ class AgentRunner:
                 db.flush()
                 self._persist_traces(db, session, final_row.id, traces)
                 traces.clear()
-                self._touch_session(session, concluded=diag is not None)
+                if isinstance(diag, dict):
+                    session.case_notes = with_diag_marker(
+                        session.case_notes, diag["outcome"], final_row.id
+                    )
+                self._touch_session(session, concluded=isinstance(diag, dict))
                 db.commit()
                 if diag:
                     await emit("diag_final", public_diag(diag))
@@ -529,28 +619,50 @@ class AgentRunner:
             # 工具调用轮：先落 assistant 消息（含 tool_calls），再逐个执行回填
             tool_round += 1
             if tool_round > max_tool_rounds:
-                truncated = "（已达单轮工具调用上限，基于已有证据直接给结论）"
-                summary, diag = _split_summary_and_json(assistant_text) if assistant_text.strip() else (truncated, None)
-                # 兜底结论必须与 SSE 下发的一致落库：只发事件不写 diag_json 的话，
-                # 刷新后历史没有结构化诊断，管理端结论率/预约摘要卡/案例沉淀都读不到
-                limit_diag = diag or normalize_diag({
-                    "severity": "yellow", "summary": truncated,
-                    "hypotheses": [], "steps": [], "pending_checks": [],
-                })
-                limit_row = Message(
+                summary, diag = _split_summary_and_json(assistant_text) if assistant_text.strip() else ("", None)
+                if isinstance(diag, dict):
+                    # 确实已在文本里给出结构化结论：按有效证据补 outcome 后落库
+                    diag = finalize_outcome(diag, self._evidence_map(db, session, traces))
+                    limit_row = Message(
+                        tenant_id=session.tenant_id,
+                        session_id=session.id,
+                        role="assistant",
+                        content=summary or diag.get("summary", ""),
+                        diag_json=diag,
+                    )
+                    db.add(limit_row)
+                    db.flush()
+                    self._persist_traces(db, session, limit_row.id, traces)
+                    traces.clear()
+                    session.case_notes = with_diag_marker(
+                        session.case_notes, diag["outcome"], limit_row.id
+                    )
+                    self._touch_session(session, concluded=True)
+                    db.commit()
+                    await emit("diag_final", public_diag(diag))
+                    await emit("done", {})
+                    return "done"
+                # 工具耗尽仍无结构化结论：不写 diag_json（否则预约/案例等按 diag_json 取数的调用
+                # 会把一条「没结论」误当成已出结论），改用独立的非结论消息告知；会话保持 active，
+                # 不算有结论、不置 closed，并标记 outcome=incomplete 供 latest_usable_diag 识别。
+                notice = "（本轮工具调用次数已达上限，尚未形成可落库的诊断结论。请补充信息后继续诊断。）"
+                content = f"{summary.strip()}\n\n{notice}" if summary.strip() else notice
+                incomplete_row = Message(
                     tenant_id=session.tenant_id,
                     session_id=session.id,
                     role="assistant",
-                    content=summary or truncated,
-                    diag_json=limit_diag,
+                    content=content,
+                    diag_json=None,
                 )
-                db.add(limit_row)
+                db.add(incomplete_row)
                 db.flush()
-                self._persist_traces(db, session, limit_row.id, traces)
+                self._persist_traces(db, session, incomplete_row.id, traces)
                 traces.clear()
-                self._touch_session(session, concluded=True)
+                session.case_notes = with_diag_marker(
+                    session.case_notes, "incomplete", incomplete_row.id
+                )
+                self._touch_session(session)
                 db.commit()
-                await emit("diag_final", public_diag(limit_diag))
                 await emit("done", {})
                 return "done"
 
@@ -583,7 +695,12 @@ class AgentRunner:
                     except json.JSONDecodeError:
                         args = {}
                     self._merge_case_notes(session, args if isinstance(args, dict) else {})
-                    result = "状态卡已更新：" + json.dumps(session.case_notes, ensure_ascii=False)
+                    # 回给模型的状态卡也要滤掉内部标记（下划线开头），避免内部状态外泄
+                    visible = {
+                        k: v for k, v in (session.case_notes or {}).items()
+                        if not str(k).startswith("_")
+                    }
+                    result = "状态卡已更新：" + json.dumps(visible, ensure_ascii=False)
                     result = result[:400]
                     await emit("tool_result", {"name": tc.name, "result": "状态卡已更新"})
                     messages.append({"role": "tool", "tool_call_id": tc.id, "content": result})

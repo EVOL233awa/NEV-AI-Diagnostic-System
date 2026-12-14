@@ -32,6 +32,7 @@ const detailDiag = ref<DiagResult | null>(null)
 
 const mileageVisible = ref(false)
 const mileageVehicle = ref<VehicleInfo | null>(null)
+const trimValue = ref('')
 const mileageValue = ref<number | undefined>(undefined)
 const mileageSaving = ref(false)
 
@@ -39,6 +40,7 @@ const form = reactive({
   brand: '',
   model_name: '',
   model_year: '',
+  trim_name: '',
   power_type: 'EV',
   vin: '',
   plate_no: '',
@@ -81,6 +83,7 @@ async function openDetail(item: DiagBrief): Promise<void> {
 
 function openMileage(v: VehicleInfo): void {
   mileageVehicle.value = v
+  trimValue.value = v.trim_name
   mileageValue.value = v.mileage ?? undefined
   mileageVisible.value = true
 }
@@ -90,9 +93,9 @@ async function saveMileage(): Promise<void> {
   if (!vehicle) return
   mileageSaving.value = true
   try {
-    await patchVehicle(vehicle.id, { mileage: mileageValue.value ?? null })
+    await patchVehicle(vehicle.id, { mileage: mileageValue.value ?? null, trim_name: trimValue.value })
     mileageVisible.value = false
-    ElMessage.success('里程已更新')
+    ElMessage.success('里程与配置已更新')
     await refresh()
   } catch (e) {
     ElMessage.error(extractError(e))
@@ -111,7 +114,7 @@ async function submit(): Promise<void> {
   try {
     await addVehicle({ ...form })
     ElMessage.success('车辆已添加')
-    Object.assign(form, { brand: '', model_name: '', model_year: '', power_type: 'EV', vin: '', plate_no: '', notes: '', mileage: undefined })
+    Object.assign(form, { brand: '', model_name: '', model_year: '', trim_name: '', power_type: 'EV', vin: '', plate_no: '', notes: '', mileage: undefined })
     await refresh()
   } catch (e) {
     ElMessage.error(extractError(e))
@@ -180,7 +183,7 @@ onMounted(refresh)
         <header class="card-head">
           <div class="name-block">
             <h2>{{ v.brand || '未命名' }} {{ v.model_name }}</h2>
-            <span class="year">{{ v.model_year || '年款未填' }}</span>
+            <span class="year">{{ v.model_year || '年款未填' }} {{ v.trim_name }}</span>
           </div>
           <div class="tags">
             <StatusChip v-if="v.is_default" label="默认车辆" tone="accent" dot />
@@ -201,12 +204,18 @@ onMounted(refresh)
             <dt>里程</dt>
             <dd>
               <span class="hmi-mono">{{ v.mileage != null ? `${v.mileage.toLocaleString()} km` : '未记录' }}</span>
-              <el-button text size="small" type="primary" @click="openMileage(v)">更新</el-button>
+              <el-button text size="small" type="primary" @click="openMileage(v)">更新里程与配置</el-button>
             </dd>
           </div>
         </dl>
         <p v-if="v.notes" class="notes">{{ v.notes }}</p>
 
+        <section v-if="v.repairs?.length" class="latest">
+          <h3>已复核维修记录</h3>
+          <p v-for="repair in v.repairs" :key="repair.id" class="notes">
+            {{ fmtIso(repair.completed_at) }} · {{ repair.rework ? '返修' : '维修' }} · {{ repair.result }}
+          </p>
+        </section>
         <section class="latest">
           <div class="latest-head">
             <h3>最近诊断</h3>
@@ -271,6 +280,7 @@ onMounted(refresh)
         <div class="form-grid">
           <el-form-item label="品牌"><el-input v-model="form.brand" placeholder="如 比亚迪" /></el-form-item>
           <el-form-item label="车型"><el-input v-model="form.model_name" placeholder="如 汉 EV" /></el-form-item>
+          <el-form-item label="配置"><el-input v-model="form.trim_name" maxlength="80" placeholder="如 长续航版" /></el-form-item>
           <el-form-item label="年款"><el-input v-model="form.model_year" placeholder="如 2023" /></el-form-item>
           <el-form-item label="能源类型">
             <el-select v-model="form.power_type">
@@ -294,11 +304,16 @@ onMounted(refresh)
       </template>
     </el-dialog>
 
-    <el-dialog v-model="mileageVisible" title="更新里程" width="min(92vw, 360px)">
+    <el-dialog v-model="mileageVisible" title="更新里程与配置" width="min(92vw, 360px)">
       <p class="mileage-vehicle">
         {{ mileageVehicle ? [mileageVehicle.brand, mileageVehicle.model_name, mileageVehicle.plate_no].filter(Boolean).join(' ') : '' }}
       </p>
-      <el-input-number v-model="mileageValue" :min="0" :max="2000000" :step="1000" controls-position="right" class="mileage-input" />
+      <el-form label-position="top">
+        <el-form-item label="配置"><el-input v-model="trimValue" maxlength="80" /></el-form-item>
+        <el-form-item label="里程（km）">
+          <el-input-number v-model="mileageValue" :min="0" :max="2000000" :step="1000" controls-position="right" class="mileage-input" />
+        </el-form-item>
+      </el-form>
       <p class="muted small">留空保存将清除里程记录。里程用于保养提示与诊断参考，不校验真实性。</p>
       <template #footer>
         <el-button @click="mileageVisible = false">取消</el-button>

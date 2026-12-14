@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
@@ -105,6 +106,8 @@ def _fmt_hits(results: list[retrieve.RetrievedChunk], query: str, ctx: ToolConte
             score=item.score,
             snippet=item.content[:300],
         ))
+    if not any(hit.scope_match == "vehicle" for hit in results):
+        lines.insert(0, "本次仅命中通用资料，不能认定当前车型的专属参数或配置。")
     return ToolOutcome("\n\n".join(lines), traces)
 
 
@@ -118,8 +121,10 @@ async def _tool_kb_search(
     context = ctx or ToolContext()
     # 嵌入/重排走同步 urllib，直接跑会阻塞事件循环（单进程下拖住全部 SSE/接口）；
     # 放到线程池执行，SQLite 连接已开 check_same_thread=False，调用仍是串行交接。
+    session = context.session
+    vehicle = db.get(VehicleProfile, session.vehicle_id) if session and session.vehicle_id else None
     results = await asyncio.to_thread(
-        retrieve.search, db, query, category=category, top_k=min(top_k, 8)
+        retrieve.search, db, query, category=category, top_k=min(top_k, 8), vehicle=vehicle
     )
     return _fmt_hits(results, query, context)
 
@@ -127,7 +132,9 @@ async def _tool_kb_search(
 async def _tool_dtc_lookup(db: Session, code: str, ctx: ToolContext | None = None) -> ToolOutcome:
     context = ctx or ToolContext()
     normalized = dtc.normalize_code(code)
-    chunks = dtc.lookup_chunks(db, normalized)
+    session = context.session
+    vehicle = db.get(VehicleProfile, session.vehicle_id) if session and session.vehicle_id else None
+    chunks = dtc.lookup_chunks(db, normalized, vehicle=vehicle)
     if not chunks:
         return ToolOutcome(
             f"码表中无 {normalized} 的通用定义。它可能是厂商专有码（P1xxx/U1xxx 段），"
@@ -224,50 +231,53 @@ async def _tool_web_search(db: Session, query: str, ctx: ToolContext | None = No
 
 
 def vehicle_summary_line(db: Session, session: ChatSession) -> str:
-    """当前车主车辆档案 + 近 3 条历史诊断结论（跨会话归档）。
-    供 get_vehicle_profile 工具与 runner 的状态卡注入块共用；无档案返回空串。"""
-    from backend.core.agent.runner import normalize_diag
+    """只注入本次绑定车辆；人工复核优先，不能将历史推测包装成维修事实。"""
+    from backend.core.work_orders import desensitize
     from backend.db.models import Message, OwnerVehicle
+    from backend.db.work_orders import WorkOrder
 
-    # 优先会话绑定的车，其次车主名下绑定的车
-    bound = list(db.execute(
-        select(OwnerVehicle.vehicle_id).where(OwnerVehicle.owner_id == session.user_id)
-    ).scalars().all())
-    if session.vehicle_id:
-        bound = [session.vehicle_id, *[v for v in bound if v != session.vehicle_id]]
-    if not bound:
+    if not session.vehicle_id:
         return ""
-    rows = db.execute(
-        select(VehicleProfile).where(VehicleProfile.id.in_(bound)).limit(3)
-    ).scalars().all()
-    blocks = []
-    for v in rows:
-        line = (
-            f"车辆#{v.id}：{v.brand} {v.model_name} {v.model_year}（{v.power_type or '未知动力类型'}，"
-            f"VIN {v.vin or '未登记'}，车牌 {v.plate_no or '未登记'}"
-            + (f"，里程 {v.mileage} km" if v.mileage is not None else "")
-            + "）"
-        )
-        if v.notes:
-            line += f"\n车主备注：{v.notes}"
-        diag_sessions = db.execute(
-            select(ChatSession)
-            .where(ChatSession.vehicle_id == v.id, ChatSession.user_id == session.user_id)
-            .order_by(ChatSession.updated_at.desc())
-            .limit(3)
-        ).scalars().all()
-        for s in diag_sessions:
-            diag = db.execute(
-                select(Message)
-                .where(Message.session_id == s.id, Message.diag_json.is_not(None))
-                .order_by(Message.id.desc())
-                .limit(1)
-            ).scalar()
-            if diag is not None and isinstance(diag.diag_json, dict):
-                d = normalize_diag(diag.diag_json)
-                line += f"\n历史诊断（会话「{s.title}」）：{d.get('severity', '?')} — {d.get('summary', '')}"
-        blocks.append(line)
-    return "\n\n".join(blocks)
+    v = db.scalar(select(VehicleProfile).join(OwnerVehicle).where(
+        VehicleProfile.id == session.vehicle_id, VehicleProfile.tenant_id == session.tenant_id,
+        OwnerVehicle.owner_id == session.user_id,
+    ))
+    if v is None:
+        return ""
+
+    def clean(value: str) -> str:
+        for identifier in (v.vin, v.plate_no):
+            if identifier:
+                value = re.sub(re.escape(identifier), "[已隐藏]", value, flags=re.IGNORECASE)
+        return desensitize(value)[:300]
+
+    lines = [clean(f"当前车辆：{v.brand} {v.model_name} {v.model_year} {v.trim_name} {v.power_type}")]
+    if v.mileage is not None:
+        lines.append(f"里程 {v.mileage} km")
+    repairs = db.scalars(select(WorkOrder).where(
+        WorkOrder.tenant_id == session.tenant_id, WorkOrder.vehicle_id == v.id,
+        WorkOrder.status == "completed", WorkOrder.review_approved.is_(True),
+        WorkOrder.reviewed_at.is_not(None),
+    ).order_by(WorkOrder.completed_at.desc()).limit(3)).all()
+    for repair in repairs:
+        result = repair.corrected_result or repair.repair_result
+        for private in (repair.customer_phone, repair.customer_name):
+            if private:
+                result = result.replace(private, "[已隐藏]")
+        lines.append("已复核维修结果：" + clean(result))
+    if v.notes:
+        lines.append("车主备注：" + clean(v.notes))
+    # 已经取得人工复核时不再重复引入可能与其矛盾的旧 AI 猜测。
+    if not repairs:
+        previous = db.scalars(select(Message.diag_json).join(ChatSession).where(
+            ChatSession.tenant_id == session.tenant_id, ChatSession.vehicle_id == v.id,
+            ChatSession.user_id == session.user_id, ChatSession.id != session.id,
+            Message.diag_json.is_not(None),
+        ).order_by(Message.id.desc()).limit(3))
+        for diag in previous:
+            if isinstance(diag, dict) and diag.get("summary"):
+                lines.append("历史 AI 推测（非维修事实）：" + clean(str(diag["summary"])))
+    return "\n".join(lines)
 
 
 async def _tool_get_vehicle_profile(db: Session, ctx: ToolContext) -> ToolOutcome:

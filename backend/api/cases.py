@@ -18,6 +18,8 @@ from sqlalchemy.exc import IntegrityError
 from backend.api.deps import DbSession, require_roles
 from backend.config import CONFIG_WRITE_LOCK, case_settle_enabled, save_raw, settings
 from backend.core.agent.runner import normalize_diag
+from backend.core.diagnosis import latest_usable_diag
+from backend.core.work_orders import build_case_content
 from backend.db.models import (
     Appointment,
     AuditLog,
@@ -28,6 +30,7 @@ from backend.db.models import (
     User,
     VehicleProfile,
 )
+from backend.db.work_orders import WorkOrder, WorkOrderCase
 from backend.rag import ingest
 from backend.rag.embedder import EmbedderUnavailable
 
@@ -41,7 +44,8 @@ _SWITCH_OFF_DETAIL = "案例沉淀总开关未开启（管理员可在「案例�
 
 
 class CreateCaseIn(BaseModel):
-    session_id: int = Field(gt=0)
+    session_id: int | None = Field(default=None, gt=0, description="会话来源（与工单二选一）")
+    work_order_id: int | None = Field(default=None, gt=0, description="工单来源（与会话二选一）")
     repair_result: str = Field(default="", max_length=2000, description="维修/验证结果（可回填）")
 
 
@@ -104,9 +108,86 @@ def create_case(
     db: DbSession,
     user: User = Depends(require_roles("staff", "admin")),
 ) -> dict:
-    """提交案例申请：只落 pending 记录，等管理员批准后才进知识库。"""
+    """提交案例申请：只落 pending 记录，等管理员批准后才进知识库。
+
+    来源二选一：诊断会话（需已完成工单 + 车主授权）或无会话工单（需复核通过）。
+    """
     if not case_settle_enabled():
         raise HTTPException(status.HTTP_403_FORBIDDEN, _SWITCH_OFF_DETAIL)
+    if (body.session_id is None) == (body.work_order_id is None):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "session_id 与 work_order_id 需二选一")
+
+    # 归属相关写入：先取写锁，避免校验后工单被转交导致越权沉淀
+    from backend.api.work_orders import lock_dispatch
+
+    lock_dispatch(db)
+
+    if body.work_order_id is not None:
+        # 案例只允许工单当前负责人提交（惰性导入 work_orders，避免循环依赖）
+        from backend.api.work_orders import _get_order as wo_get_order, require_operator
+
+        order = wo_get_order(db, body.work_order_id, user)
+        require_operator(order, user)
+        if order.status != "completed":
+            raise HTTPException(status.HTTP_409_CONFLICT, "仅已完成工单可沉淀案例")
+        if order.reviewed_at is None or not order.review_approved:
+            raise HTTPException(status.HTTP_409_CONFLICT, "工单需复核通过后才能沉淀案例")
+        linked = db.execute(
+            select(WorkOrderCase.id)
+            .where(
+                WorkOrderCase.work_order_id == order.id,
+                WorkOrderCase.active.is_(True),
+            )
+            .limit(1)
+        ).scalar()
+        if linked is not None:
+            raise HTTPException(status.HTTP_409_CONFLICT, "该工单已提交过案例")
+        try:
+            content = build_case_content(db, order)
+        except ValueError as exc:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
+
+        case = Case(
+            tenant_id=order.tenant_id,
+            vehicle_id=order.vehicle_id,
+            session_id=None,
+            title=content["title"][:256],
+            symptoms=content["symptoms"],
+            diagnosis=content["diagnosis"],
+            repair_result=body.repair_result or content["repair_result"],
+            confirmed_by=user.id,
+            status="pending",
+        )
+        db.add(case)
+        try:
+            db.flush()
+            db.add(
+                WorkOrderCase(
+                    tenant_id=order.tenant_id,
+                    work_order_id=order.id,
+                    case_id=case.id,
+                    active=True,
+                )
+            )
+            db.add(
+                AuditLog(
+                    tenant_id=order.tenant_id,
+                    user_id=user.id,
+                    action="case_submit_work_order",
+                    detail={"case_id": case.id, "work_order_id": order.id},
+                    ip="",
+                )
+            )
+            db.commit()
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(status.HTTP_409_CONFLICT, "该工单已提交过案例") from exc
+        return {
+            "id": case.id,
+            "status": case.status,
+            "created_at": case.created_at.isoformat(),
+            "work_order_id": order.id,
+        }
 
     session = db.get(ChatSession, body.session_id)
     if session is None or session.tenant_id != user.tenant_id:
@@ -121,14 +202,10 @@ def create_case(
     if dup:
         raise HTTPException(status.HTTP_409_CONFLICT, "该会话已提交过案例")
 
-    diag_msg = db.execute(
-        select(Message)
-        .where(Message.session_id == session.id, Message.diag_json.is_not(None))
-        .order_by(Message.id.desc())
-        .limit(1)
-    ).scalar()
-    if diag_msg is None or not isinstance(diag_msg.diag_json, dict):
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "会话还没有结构化诊断结论，无法沉淀")
+    diag = latest_usable_diag(db, session.id)
+    if diag is None:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "会话还没有可用诊断结论，无法沉淀")
+    diag = normalize_diag(diag)
     # 车主会话必须先有已完成工单且车主仍开放“对话可见”，否则案例沉淀会绕过隐私开关，
     # 把首条原文写进全店共享知识库。staff 自建的店内诊断会话不涉及车主原文，放行。
     if session.channel != "staff":
@@ -150,7 +227,6 @@ def create_case(
                 status.HTTP_403_FORBIDDEN,
                 "车主未授权店员查看对话原文，不能沉淀案例",
             )
-    diag = normalize_diag(diag_msg.diag_json)
     first_user = db.execute(
         select(Message)
         .where(Message.session_id == session.id, Message.role == "user")
@@ -218,6 +294,32 @@ def approve_case(
     vehicle_text = " ".join(
         part for part in ((vehicle.brand, vehicle.model_name, vehicle.model_year) if vehicle else ()) if part
     )
+    # 车型适用范围：避免他车型误引用；工单案例无车辆档案时退回工单车辆快照
+    applicability: dict | None = None
+    if vehicle is not None:
+        applicability = {
+            "brand": vehicle.brand,
+            "series": vehicle.model_name,
+            "model_year": vehicle.model_year,
+            "trim": getattr(vehicle, "trim_name", "") or "",
+            "power_type": vehicle.power_type,
+            "review_status": "approved",
+        }
+    elif case.session_id is None:
+        linked_order = db.execute(
+            select(WorkOrder)
+            .join(WorkOrderCase, WorkOrderCase.work_order_id == WorkOrder.id)
+            .where(WorkOrderCase.case_id == case.id)
+            .order_by(WorkOrderCase.id.desc())
+            .limit(1)
+        ).scalar()
+        if linked_order is not None:
+            applicability = {
+                "brand": linked_order.vehicle_brand,
+                "series": linked_order.vehicle_model,
+                "model_year": linked_order.vehicle_year,
+                "review_status": "approved",
+            }
     note = f"案例 #{case.id} 管理员批准沉淀"
     # 嵌入失败时 ingest 会把文档标 failed 并抛错：案例保持 pending，修好嵌入服务后可重试，
     # 不会被“已沉淀”卡死；顺手清掉本次失败文档，避免重试堆积。
@@ -228,6 +330,7 @@ def approve_case(
             category="case",
             source_note=note,
             markdown_text=_case_markdown(case.symptoms, case.diagnosis, case.repair_result, vehicle_text),
+            applicability=applicability,
             min_chunk_chars=1,
         )
     except EmbedderUnavailable as exc:
@@ -283,6 +386,11 @@ def reject_case(
     case.reviewed_by = user.id
     case.reviewed_at = datetime.now()
     case.review_note = body.note or None
+    # 驳回释放工单，允许同一工单重新提交新案例
+    for link in db.execute(
+        select(WorkOrderCase).where(WorkOrderCase.case_id == case.id)
+    ).scalars().all():
+        link.active = False
     db.add(
         AuditLog(
             tenant_id=case.tenant_id,
@@ -305,8 +413,10 @@ def list_cases(
     if status_filter is not None and status_filter not in CASE_STATUSES:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "案例状态不合法")
     query = (
-        select(Case, VehicleProfile)
+        select(Case, VehicleProfile, WorkOrderCase.work_order_id, WorkOrder.order_no)
         .outerjoin(VehicleProfile, Case.vehicle_id == VehicleProfile.id)
+        .outerjoin(WorkOrderCase, WorkOrderCase.case_id == Case.id)
+        .outerjoin(WorkOrder, WorkOrder.id == WorkOrderCase.work_order_id)
         .where(Case.tenant_id == user.tenant_id)
     )
     if status_filter:
@@ -317,6 +427,9 @@ def list_cases(
             {
                 "id": c.id,
                 "session_id": c.session_id,
+                "work_order_id": work_order_id,
+                "work_order_no": work_order_no,
+                "source": "work_order" if work_order_id else "session",
                 "vehicle_id": c.vehicle_id,
                 "title": c.title,
                 "symptoms": c.symptoms,
@@ -334,6 +447,6 @@ def list_cases(
                 ) if v else "",
                 "plate_no": (v.plate_no or "") if v else "",
             }
-            for c, v in rows
+            for c, v, work_order_id, work_order_no in rows
         ]
     }

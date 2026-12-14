@@ -16,7 +16,7 @@ from pathlib import Path
 
 from backend.config import BASE_DIR
 from backend.db.base import SessionLocal, init_db
-from backend.rag import retrieve
+from backend.rag import retrieve, vehicle_scope
 
 GREEN_THRESHOLD = 0.80  # top3 命中率门槛
 RED_DROP = 0.15  # 故障模式相对绿基线至少下降的幅度
@@ -90,6 +90,42 @@ class _EmptyIndex:
         return None
 
 
+def run_scope_gate() -> bool:
+    """车型适用范围红绿校验（纯逻辑、离线、可复现）。
+
+    不依赖嵌入服务：直接对 vehicle_scope.matches 施加一组合成用例，约束
+    「通用恒可用 / 无车只通用 / 他车型不混 / 缺资料退回通用 / 审核未过排除」。
+    任一用例不符即判红——把范围逻辑改坏一定会暴露。
+    """
+    from types import SimpleNamespace
+
+    x1_long = SimpleNamespace(brand="星澜", model_name="X1", trim_name="长续航", model_year="2024", power_type="EV")
+    x2 = SimpleNamespace(brand="星澜", model_name="X2", trim_name="", model_year="2024", power_type="EV")
+    x1_no_trim = SimpleNamespace(brand="星澜", model_name="X1", trim_name="", model_year="2024", power_type="EV")
+    cases = [
+        (None, None, True),                                         # 通用 + 无车
+        (None, x1_long, True),                                      # 通用 + 有车
+        ({"brand": "星澜", "series": "X1"}, x1_long, True),          # 车系匹配
+        ({"brand": "星澜", "series": "X2"}, x1_long, False),         # 他车型不混
+        ({"brand": "星澜", "series": "X1", "trim": "长续航"}, x1_long, True),
+        ({"brand": "星澜", "series": "X1", "trim": "长续航"}, x2, False),
+        ({"brand": "星澜", "series": "X1", "trim": "长续航"}, x1_no_trim, False),  # 缺资料→退回通用
+        ({"brand": "星澜", "series": "X1"}, None, False),             # 无车不返回专车
+        ({"brand": "星澜", "series": "X1", "review_status": "approved"}, x1_long, True),
+        ({"brand": "星澜", "series": "X1", "review_status": "pending"}, x1_long, False),  # 待审不检索
+        ({"brand": "星澜", "series": "X1", "review_status": "rejected"}, x1_long, False), # 驳回不检索
+    ]
+    ok = True
+    for applicability, vehicle, expected in cases:
+        got = vehicle_scope.matches(applicability, vehicle)
+        status = "ok" if got == expected else "RED"
+        print(f"[scope] appl={applicability} vehicle={getattr(vehicle, 'model_name', None)} "
+              f"expect={expected} got={got} -> {status}")
+        if got != expected:
+            ok = False
+    return ok
+
+
 def main() -> int:
     init_db()
     db = SessionLocal()
@@ -118,6 +154,9 @@ def main() -> int:
                 ok = False
         if not ok:
             print("[FAIL] 存在故障模式未见红——评测集约束力不足")
+            return 1
+        if not run_scope_gate():
+            print("[FAIL] 车型适用范围逻辑未通过红绿校验")
             return 1
         print("[PASS] 检索红绿验证通过")
         return 0

@@ -12,7 +12,7 @@ const chromeless = computed(() => Boolean(route.meta.public || route.meta.standa
 <template>
   <RouterView v-if="chromeless" />
   <AppShell v-else>
-    <RouterView />
+    <RouterView :key="route.name === 'staff-work-order' ? route.path : undefined" />
   </AppShell>
   <BaBootTransition />
 </template>

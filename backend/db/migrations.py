@@ -20,7 +20,9 @@ _PLANNED: dict[str, list[tuple[str, str]]] = {
         ("privacy_share_admin", "BOOLEAN NOT NULL DEFAULT 0"),  # 历史兼容列（已并入 dialog）
         ("theme", "VARCHAR(16) NOT NULL DEFAULT 'system'"),  # 界面主题偏好
     ],
+    "kb_documents": [("applicability", "JSON")],
     "vehicle_profiles": [
+        ("trim_name", "VARCHAR(80) NOT NULL DEFAULT ''"),
         ("mileage", "INTEGER"),  # 里程 km（可选）
     ],
     "usage_stats": [
@@ -112,6 +114,7 @@ def ensure_columns(db: Session) -> None:
     db.commit()
 
     _ensure_case_indexes(db)
+    _ensure_transfer_indexes(db)
 
 
 def _ensure_case_indexes(db: Session) -> None:
@@ -143,3 +146,30 @@ def _ensure_case_indexes(db: Session) -> None:
         # 历史重复数据会让索引建不出来：不能因此卡住启动，索引缺失时仍靠应用层 check
         db.rollback()
         print("[migrations] cases 存在同一会话的重复案例，部分唯一索引未创建，请先清理重复数据")
+
+
+def _ensure_transfer_indexes(db: Session) -> None:
+    """转交审批：一张工单同一时刻最多一条 pending 申请。
+
+    应用层「先查再插」在并发下仍有窗口（两个店员几乎同时提交），部分唯一索引
+    在数据库层兜底；已处理（approved/rejected/withdrawn/closed/reassigned）不占位，
+    允许再次申请。新建表由 models 的 __table_args__ 建同名索引，这里保证旧库补齐。
+    """
+    cols = {
+        row[1]
+        for row in db.execute(text("PRAGMA table_info(work_order_transfers)")).fetchall()
+    }
+    if not cols:
+        return
+    try:
+        db.execute(text(
+            "CREATE UNIQUE INDEX IF NOT EXISTS ix_work_order_transfers_pending "
+            "ON work_order_transfers(order_id) WHERE status = 'pending'"
+        ))
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        print(
+            "[migrations] work_order_transfers 存在同一工单的重复待审批申请，"
+            "部分唯一索引未创建，请先清理重复数据"
+        )

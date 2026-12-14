@@ -160,12 +160,9 @@ onMounted(load)
 <template>
   <div class="page">
     <PageHeader :title="title" :subtitle="`${auth.user?.display_name || auth.user?.username}，欢迎回来`">
-      <template #actions>
+      <template v-if="role !== 'staff'" #actions>
         <el-button v-if="role === 'owner'" type="primary" :icon="ChatDotRound" @click="go('/chat')">
           开始诊断
-        </el-button>
-        <el-button v-else-if="role === 'staff'" type="primary" :icon="ChatDotRound" @click="go('/chat')">
-          打开诊断台
         </el-button>
         <el-button v-else-if="role === 'admin'" type="primary" :icon="DataAnalysis" @click="go('/admin/diagnosis')">
           诊断质控
@@ -175,6 +172,12 @@ onMounted(load)
         </el-button>
       </template>
     </PageHeader>
+
+    <el-alert v-if="health?.demo" type="info" :closable="false" show-icon
+      title="隔离演示 · 使用模拟回复和虚构车辆，请勿录入真实个人信息。">
+      <template v-if="role === 'owner'">新建对话试试「充到80%后变慢」「充电慢」或「车底现在冒烟了」。演示不会联系救援。</template>
+      <template v-else-if="role === 'staff'">在「预约工单」中接单或新建工单，可导入检测报告、填写维修结果并申请转交。</template>
+    </el-alert>
 
     <!-- 车主 -->
     <template v-if="role === 'owner'">
@@ -277,9 +280,9 @@ onMounted(load)
     <template v-else-if="role === 'staff'">
       <div class="hmi-grid hmi-grid--stats">
         <StatCard label="待接单" :value="appointmentCounts.pending" tone="warn" hint="需要尽快确认" />
-        <StatCard label="进行中" :value="appointmentCounts.accepted" tone="accent" hint="已接单待到店" />
+        <StatCard label="进行中" :value="appointmentCounts.accepted" tone="accent" hint="本人已接预约" />
         <StatCard label="今日预约" :value="todayAppointments.length" tone="info" hint="按预约时间统计" />
-        <StatCard label="已完成" :value="appointmentCounts.completed" tone="ok" hint="累计完成工单" />
+        <StatCard label="已完成" :value="appointmentCounts.completed" tone="ok" hint="已完成预约" />
       </div>
 
       <section class="quick-grid">
@@ -297,13 +300,13 @@ onMounted(load)
         </button>
         <button type="button" class="quick" @click="go('/staff/appointments')">
           <el-icon aria-hidden="true"><Tickets /></el-icon>
-          <strong>预约工单</strong><span>筛选、接单、打印</span>
+          <strong>预约工单</strong><span>待接预约、我的工单与排期</span>
         </button>
       </section>
 
       <section class="panel hmi-card">
         <div class="panel-head">
-          <h3>最近工单</h3>
+          <h3>最近预约</h3>
           <el-button text size="small" @click="go('/staff/appointments')">查看全部</el-button>
         </div>
         <EmptyState v-if="!recentAppointments.length && !loading" title="暂无预约工单" compact />
@@ -315,7 +318,7 @@ onMounted(load)
             </div>
             <span class="order-time hmi-mono">{{ fmtIso(item.appointment_time) }}</span>
             <StatusChip :label="statusLabel(item.status)" :tone="statusTone(item.status)" dot />
-            <el-button size="small" text type="primary" @click="go('/staff/appointments')">处理</el-button>
+            <el-button size="small" text type="primary" @click="go(item.work_order_id ? `/staff/work-orders/${item.work_order_id}` : '/staff/appointments')">{{ item.work_order_id ? '查看工单' : '查看预约' }}</el-button>
           </li>
         </ul>
       </section>

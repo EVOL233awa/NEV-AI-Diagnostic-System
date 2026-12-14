@@ -1,0 +1,13 @@
+# 检测附件 OCR 可选依赖（Windows 内置 OCR 为默认引擎，无需安装）
+#
+# 引擎选择顺序：windows -> rapidocr -> pytesseract
+# - windows：Windows.Media.Ocr（WinRT），Windows 10/11 自带，需系统已安装
+#   zh-Hans-CN 语言包；本项目已在 Windows 11 实测通过。
+# - rapidocr：纯 Python/ONNX 离线引擎，跨平台，首次使用需下载模型。
+# - pytesseract：需另行安装 Tesseract-OCR 可执行文件并加入 PATH，
+#   且需安装中文语言包 chi_sim。
+#
+# 仅当目标机器没有 Windows OCR 时，按需取消下面一行的注释：
+# rapidocr-onnxruntime>=1.3,<2
+#
+# 不要同时安装全部引擎；image_ocr.py 会按顺序探测，未安装的引擎自动跳过。

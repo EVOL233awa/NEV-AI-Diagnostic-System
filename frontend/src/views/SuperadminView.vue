@@ -20,6 +20,7 @@ import {
   type SuperadminConfigPayload,
 } from '../api/client'
 import PageHeader from '../components/layout/PageHeader.vue'
+import ServiceReadiness from '../components/ServiceReadiness.vue'
 
 const loading = ref(true)
 const saving = ref(false)
@@ -461,11 +462,8 @@ function testText(result: SlotTestResult | null): string {
 
 <template>
   <div class="page">
-    <PageHeader title="系统参数配置" subtitle="三模型、搜索、ASR、限额与安全；保存即写盘并对后续请求生效">
-      <template #actions>
-        <el-button type="primary" :loading="saving" @click="save">保存全部配置</el-button>
-      </template>
-    </PageHeader>
+    <PageHeader title="系统参数配置" subtitle="三模型、搜索、ASR、限额与安全；保存即写盘并对后续请求生效" />
+    <ServiceReadiness />
 
     <el-alert
       type="warning"
@@ -952,7 +950,7 @@ function testText(result: SlotTestResult | null): string {
       </el-card>
 
       <div class="save-bar">
-        <el-button type="primary" size="large" :loading="saving" @click="save">保存全部配置</el-button>
+        <el-button class="action-confirm" type="primary" size="large" :loading="saving" @click="save">保存全部配置</el-button>
       </div>
     </template>
   </div>
@@ -1082,6 +1080,12 @@ function testText(result: SlotTestResult | null): string {
   justify-content: flex-end;
   padding: 0.7rem 0;
   background: linear-gradient(180deg, transparent, var(--hmi-bg) 45%);
+}
+
+@media (max-width: 1023px) {
+  .save-bar {
+    inset-block-end: calc(var(--hmi-tabbar-h) + env(safe-area-inset-bottom, 0px));
+  }
 }
 
 @media (max-width: 640px) {

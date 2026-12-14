@@ -137,11 +137,14 @@ def test_appointment_full_lifecycle(client, staff_headers, admin_headers, db_ses
     assert dialog.status_code == 200
     assert any("故障描述" in m["content"] for m in dialog.json()["messages"])
 
-    # 接单（可改约时间）
+    # 接单不能单方面更改车主预约时间
     new_time = (datetime.now() + timedelta(days=3)).replace(microsecond=0)
     r = client.post(f"/api/appointments/{appt_id}/accept", headers=staff_headers,
                     json={"appointment_time": new_time.isoformat(), "shop_note": "备件已备"})
+    assert r.status_code in (400, 409, 422)
+    r = client.post(f"/api/appointments/{appt_id}/accept", headers=staff_headers, json={"shop_note": "备件已备"})
     assert r.status_code == 200 and r.json()["status"] == "accepted"
+    path = f"/api/work-orders/{r.json()['work_order_id']}"
     # pending → complete 直跳非法
     appt2 = client.post("/api/appointments", headers=owner["headers"],
                         json={"appointment_time": future.isoformat()})
@@ -152,7 +155,11 @@ def test_appointment_full_lifecycle(client, staff_headers, admin_headers, db_ses
     # 回填 → completed
     r = client.post(f"/api/appointments/{appt_id}/complete", headers=staff_headers,
                     json={"repair_result": "更换模块后恢复正常"})
-    assert r.status_code == 200 and r.json()["status"] == "completed"
+    assert r.status_code == 409
+    client.post(path + "/arrive", headers=staff_headers, json={}).raise_for_status()
+    result = client.post(path + "/complete", headers=staff_headers,
+                         json={"repair_result": "更换模块后恢复正常", "simplified": True})
+    assert result.status_code == 200 and result.json()["status"] == "completed"
 
     # 车主视角只看到自己的预约
     mine = client.get("/api/appointments", headers=owner["headers"]).json()["appointments"]
@@ -274,4 +281,4 @@ def test_stats_and_audit_admin_only(client, owner_headers, staff_headers, admin_
     assert set(stats["appointments"]) >= {"completed", "cancelled"}  # 前面用例产生过流转
     logs = client.get("/api/admin/audit-logs", headers=admin_headers).json()["logs"]
     actions = {row["action"] for row in logs}
-    assert {"user_create", "appointment_create", "appointment_accept", "appointment_complete"} <= actions
+    assert {"user_create", "appointment_create", "appointment_accept", "work_order_complete", "appointment_complete_sync"} <= actions

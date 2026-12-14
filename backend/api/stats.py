@@ -9,7 +9,7 @@ from sqlalchemy import case, func, select
 from backend.api.deps import DbSession, require_roles
 from backend.config import settings
 from backend.core import quota
-from backend.core.agent.runner import normalize_diag
+from backend.core.diagnosis import latest_usable_diags
 from backend.db.models import (
     Appointment, AuditLog, Case, Message, Session as ChatSession, UsageStat, User,
 )
@@ -113,20 +113,22 @@ def _daily_appointments(db, tenant_id: int, days: int = 14) -> list[dict]:
 
 
 def _severity_distribution(db, tenant_id: int) -> dict:
-    """按会话取最后一条诊断结论的严重度，避免同会话多轮重复计数。"""
-    rows = db.execute(
-        select(Message.session_id, Message.diag_json)
-        .join(ChatSession, Message.session_id == ChatSession.id)
-        .where(ChatSession.tenant_id == tenant_id, Message.diag_json.is_not(None))
-        .order_by(Message.id)
-    ).all()
-    latest: dict[int, dict] = {}
-    for session_id, diag in rows:
-        if isinstance(diag, dict):
-            latest[session_id] = diag
+    """按会话当前可用结论的严重度统计；最近一次 outcome=incomplete 的会话不计。
+
+    与管理员质控同口径（latest_usable_diags）：工具耗尽仍未产出结论的会话不冒充已出结论。
+    """
+    session_ids = [
+        int(sid) for (sid,) in db.execute(
+            select(Message.session_id)
+            .join(ChatSession, Message.session_id == ChatSession.id)
+            .where(ChatSession.tenant_id == tenant_id, Message.diag_json.is_not(None))
+            .distinct()
+        ).all()
+    ]
+    usable = latest_usable_diags(db, session_ids)
     counts = {"red": 0, "yellow": 0, "green": 0, "unknown": 0}
-    for diag in latest.values():
-        severity = normalize_diag(diag).get("severity")
+    for diag in usable.values():
+        severity = diag.get("severity")
         counts[severity if severity in ("red", "yellow", "green") else "unknown"] += 1
     return counts
 
@@ -189,13 +191,15 @@ def get_stats(db: DbSession, admin: User = Depends(require_roles("admin"))) -> d
         .where(Appointment.tenant_id == tid)
         .group_by(Appointment.status)
     ).all()
-    diag_rows = db.execute(
-        select(Message.session_id, Message.diag_json)
-        .join(ChatSession, Message.session_id == ChatSession.id)
-        .where(ChatSession.tenant_id == tid, Message.diag_json.is_not(None))
-        .order_by(Message.id)
-    ).all()
-    concluded = {session_id for session_id, diag in diag_rows if isinstance(diag, dict)}
+    diag_session_ids = [
+        int(sid) for (sid,) in db.execute(
+            select(Message.session_id)
+            .join(ChatSession, Message.session_id == ChatSession.id)
+            .where(ChatSession.tenant_id == tid, Message.diag_json.is_not(None))
+            .distinct()
+        ).all()
+    ]
+    concluded = set(latest_usable_diags(db, diag_session_ids).keys())
     return {
         "usage": {
             "today": _usage_window(db, day_start, tid),

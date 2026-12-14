@@ -335,7 +335,7 @@ onMounted(() => {
         />
 
         <div v-if="isAdmin && selected.status === 'pending'" class="detail-actions">
-          <el-button type="primary" :loading="reviewing" @click="approve(selected)">批准并入库</el-button>
+          <el-button class="action-confirm" type="primary" :loading="reviewing" @click="approve(selected)">批准并入库</el-button>
           <el-button type="danger" plain :loading="reviewing" @click="reject(selected)">驳回</el-button>
         </div>
         <div class="detail-actions">

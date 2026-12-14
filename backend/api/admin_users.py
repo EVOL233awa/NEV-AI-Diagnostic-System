@@ -11,11 +11,12 @@ import re
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from backend.api.auth import ensure_password_strength
 from backend.api.deps import DbSession, require_roles
 from backend.db.models import AuditLog, OwnerVehicle, User, VehicleProfile
+from backend.db.work_orders import ACTIVE_STATUSES as WORK_ORDER_ACTIVE_STATUSES, WorkOrder
 from backend.security import hash_password
 from backend.seed.seed import SUPERADMIN_USERNAME
 
@@ -140,18 +141,35 @@ def update_user(user_id: int, body: UpdateUserIn, db: DbSession, admin: User = D
     if user.id == admin.id and (body.disabled or (body.role is not None and body.role != "admin")):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "不能停用或降级自己的账号")
 
+    original_role = user.role
     if body.display_name is not None:
         user.display_name = body.display_name.strip()
     if body.role is not None:
         user.role = body.role
     if body.disabled is not None:
         user.disabled = body.disabled
+
+    # 受影响在办单：仅在停用或店员被改成非店员时统计当前指派给该账号且未终态的工单。
+    # 责任以 assigned_tech_id 为准（created_by 只是创建人，转交后不再代表责任）。
+    affected_orders = 0
+    staff_role_revoked = (
+        body.role is not None and original_role == "staff" and body.role != "staff"
+    )
+    if body.disabled is True or staff_role_revoked:
+        affected_orders = int(db.execute(
+            select(func.count()).select_from(WorkOrder).where(
+                WorkOrder.tenant_id == admin.tenant_id,
+                WorkOrder.status.in_(WORK_ORDER_ACTIVE_STATUSES),
+                WorkOrder.assigned_tech_id == user.id,
+            )
+        ).scalar() or 0)
+
     db.add(AuditLog(
         tenant_id=admin.tenant_id, user_id=admin.id, action="user_update",
         detail={"target": user.username, "role": body.role, "disabled": body.disabled},
     ))
     db.commit()
-    return {"ok": True}
+    return {"ok": True, "affected_orders": affected_orders}
 
 
 @router.post("/{user_id}/reset-password")

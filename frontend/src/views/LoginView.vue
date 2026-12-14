@@ -143,7 +143,7 @@ async function onSubmit(): Promise<void> {
             />
           </el-form-item>
           <p v-if="errorText" class="error" role="alert">{{ errorText }}</p>
-          <el-button class="submit" type="primary" size="large" :loading="loading" @click="onSubmit">
+          <el-button class="submit action-confirm" type="primary" size="large" :loading="loading" @click="onSubmit">
             登 录
           </el-button>
         </el-form>

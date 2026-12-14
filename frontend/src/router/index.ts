@@ -47,6 +47,12 @@ const router = createRouter({
       meta: { roles: ['staff', 'admin'] },
     },
     {
+      path: '/staff/work-orders/:id(\\d+)',
+      name: 'staff-work-order',
+      component: () => import('../views/WorkOrderView.vue'),
+      meta: { roles: ['staff', 'admin'] },
+    },
+    {
       path: '/staff/vehicles',
       name: 'staff-vehicles',
       component: () => import('../views/StaffVehicleSearchView.vue'),

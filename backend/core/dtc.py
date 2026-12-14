@@ -15,7 +15,8 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from backend.config import BASE_DIR
-from backend.db.models import Case, KbChunk, KbDocument
+from backend.db.models import Case, KbChunk, KbDocument, VehicleProfile
+from backend.rag import vehicle_scope
 
 logger = logging.getLogger(__name__)
 
@@ -82,8 +83,12 @@ def catalog() -> dict[str, DtcEntry]:
     return entries
 
 
-def lookup_chunks(db: Session, code: str, limit: int = 3) -> list[dict]:
-    """精确命中的知识块（category=dtc 且 section_path=code），带文档来源。"""
+def lookup_chunks(db: Session, code: str, limit: int = 3, *, vehicle: VehicleProfile | None = None) -> list[dict]:
+    """精确命中的知识块（category=dtc 且 section_path=code），带文档来源。
+
+    与 kb_search 同口径：按 applicability 过滤——通用知识恒可用；专车知识需匹配
+    vehicle（None 时只返回通用），审核 pending/rejected 排除，不绕过车型范围。
+    """
     normalized = normalize_code(code)
     rows = db.execute(
         select(
@@ -91,6 +96,7 @@ def lookup_chunks(db: Session, code: str, limit: int = 3) -> list[dict]:
             KbChunk.section_path,
             KbDocument.title,
             KbDocument.source_note,
+            KbDocument.applicability,
         )
         .join(KbDocument, KbChunk.document_id == KbDocument.id)
         .where(
@@ -98,8 +104,13 @@ def lookup_chunks(db: Session, code: str, limit: int = 3) -> list[dict]:
             KbDocument.status == "ready",
             KbChunk.section_path == normalized,
         )
-        .limit(max(1, min(limit, 10)))
     ).all()
+    matched = [
+        (content, section, title, note)
+        for content, section, title, note, applicability in rows
+        if vehicle_scope.matches(applicability, vehicle)
+    ]
+    matched = matched[: max(1, min(limit, 10))]
     return [
         {
             "content": str(content),
@@ -107,7 +118,7 @@ def lookup_chunks(db: Session, code: str, limit: int = 3) -> list[dict]:
             "doc_title": str(title),
             "source_note": str(note or ""),
         }
-        for content, section, title, note in rows
+        for content, section, title, note in matched
     ]
 
 
@@ -137,11 +148,11 @@ def _parse_chunk(content: str) -> tuple[str, str]:
     return zh, note
 
 
-def detail(db: Session, code: str, case_limit: int = 5) -> dict | None:
+def detail(db: Session, code: str, case_limit: int = 5, *, vehicle: VehicleProfile | None = None) -> dict | None:
     """码表解释 + 知识块 + 相关案例；种子码表与知识库都没有时返回 None。"""
     normalized = normalize_code(code)
     entry = catalog().get(normalized)
-    chunks = lookup_chunks(db, normalized)
+    chunks = lookup_chunks(db, normalized, vehicle=vehicle)
     if entry is None and not chunks:
         return None
 

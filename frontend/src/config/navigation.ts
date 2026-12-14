@@ -48,6 +48,8 @@ export const NAV_BY_ROLE: Record<Role, NavItem[]> = {
     { label: '诊断质控', to: '/admin/diagnosis', icon: DataAnalysis, mobile: true },
     { label: '统计看板', to: '/admin/stats', icon: TrendCharts, mobile: true },
     { label: '知识库', to: '/admin/kb', icon: Files, mobile: true },
+    { label: '预约工单', to: '/staff/appointments', icon: Tickets },
+    { label: '车辆档案', to: '/staff/vehicles', icon: Van },
     { label: '成员管理', to: '/admin/users', icon: User },
     { label: '案例审批', to: '/cases', icon: Document },
     { label: '审计日志', to: '/admin/audit', icon: List },
@@ -88,6 +90,7 @@ const PATH_TITLES: Record<string, string> = {
 }
 
 export function titleForPath(path: string): string {
+  if (path.startsWith('/staff/work-orders/')) return '维修工作台'
   if (path.startsWith('/report/appointment/')) return '诊断报告'
   return PATH_TITLES[path] ?? '新能源汽车 AI 诊断'
 }

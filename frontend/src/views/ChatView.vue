@@ -8,17 +8,23 @@ import SeverityBadge from '../components/SeverityBadge.vue'
 import Sheet from '../components/Sheet.vue'
 import StatusChip from '../components/StatusChip.vue'
 import ContextPanel from '../components/chat/ContextPanel.vue'
+import EmergencyNotice from '../components/chat/EmergencyNotice.vue'
 import type { StageStep } from '../components/ui-types'
 import { auth } from '../stores/auth'
 import { createAppointment, fetchHealth, localIso } from '../api/client'
+import { assessTriage, isExplicitResolution, SAFETY_PHONES, safetyResolution, type TriageResult } from '../utils/triage'
 import {
   type DiagHypothesis,
   type DiagResult,
   type HistoryMessage,
   type PendingQuestion,
+  type SafetyEvent,
   type SessionInfo,
   type SseEvent,
   createSession,
+  correctSafety,
+  recordSafety,
+  diagOutcomeMeta,
   listMessages,
   listSessions,
   streamChat,
@@ -58,13 +64,25 @@ function hypTitle(h: DiagHypothesis | string): string {
   return typeof h === 'string' ? h : (h?.title ?? '')
 }
 
+/** 诊断可信状态展示口径（诊断组 outcome；缺省返回 null 保持旧样式）。 */
+function outcomeMeta(turn: Turn) {
+  return turn.diag ? diagOutcomeMeta(turn.diag.outcome) : null
+}
+
+/** 是否展示预约/转人工：incomplete 也允许人工直接预约；安全事件未决时禁止预约。 */
+function canBook(turn: Turn): boolean {
+  if (auth.user?.role !== 'owner' || !turn.diag || unresolvedSafety.value) return false
+  const meta = outcomeMeta(turn)
+  return meta ? meta.bookable : turn.diag.severity !== 'green'
+}
+
 interface ToolTrace {
   name: string
   args: string
   result: string | null
 }
 
-/** 一轮对话的渲染状态：气泡内容 + 工具过程 + 诊断卡片 + ask_user 卡片 */
+/** 一轮对话的渲染状态：气泡内容 + 工具过程 + 诊断卡片 + ask_user 卡片 + 独立安全事件 */
 interface Turn {
   role: 'user' | 'assistant'
   content: string
@@ -73,6 +91,8 @@ interface Turn {
   questions: PendingQuestion[] | null
   answers: Record<string, string>
   streaming: boolean
+  safety: SafetyEvent | null
+  error: boolean
 }
 
 /** 工具 → 车主可懂的动作语义（时间线文案 = 状态前缀 + 动作 + 参数） */
@@ -105,6 +125,7 @@ const input = ref('')
 const sending = ref(false)
 const drawerOpen = ref(false)
 const contextOpen = ref(false)
+const helpOpen = ref(false)
 const sessionQuery = ref('')
 const listEl = ref<HTMLElement | null>(null)
 const inputRef = ref<{ focus: () => void } | null>(null)
@@ -117,6 +138,10 @@ const filteredSessions = computed(() => {
   return q ? sessions.value.filter((s) => s.title.includes(q)) : sessions.value
 })
 const hasPending = computed(() => turns.value.some((t) => t.questions && t.questions.length > 0))
+/** 最近一条安全事件仍未决（active/clarify）：暂停预约与建会话前继续提问 */
+const unresolvedSafety = computed(
+  () => safetyResolution(turns.value.map((t) => t.safety)) === 'unresolved',
+)
 const composerDisabled = computed(() => sending.value || hasPending.value)
 const placeholder = computed(() =>
   hasPending.value ? '请先回答上方的补充信息问题' : '描述车辆问题，例如：低速行驶时提示电池故障',
@@ -194,16 +219,58 @@ function applyEvent(turn: Turn, ev: SseEvent): void {
   } else if (ev.event === 'pending_question') {
     const qs = ev.data.questions
     if (Array.isArray(qs) && qs.length > 0) turn.questions = qs as PendingQuestion[]
+  } else if (ev.event === 'safety') {
+    turn.safety = ev.data as unknown as SafetyEvent
+    turn.content = ''
   } else if (ev.event === 'diag_final') {
     turn.content = stripFence(turn.content)
     turn.diag = ev.data as unknown as DiagResult
   } else if (ev.event === 'error') {
     // 错误持久化到气泡（toast 会消失，导致看不到失败原因）
+    turn.error = true
     turn.content = `${turn.content}\n\n⚠️ ${String(ev.data.message ?? '服务错误')}`.trim()
     ElMessage.error(String(ev.data.message ?? '服务错误'))
-  }}
+  }
+}
 
-async function runStream(path: string, body: Record<string, unknown>): Promise<void> {
+/** 本地安全提示（建会话前 / 快捷提问 / 续答）：不依赖后端即可立即展示。 */
+function pushLocalSafety(triage: TriageResult, trigger = ''): void {
+  const status: 'active' | 'clarify' = triage.level === 'emergency' ? 'active' : 'clarify'
+  turns.value.push(
+    reactive<Turn>({
+      role: 'assistant',
+      content: '',
+      tools: [],
+      diag: null,
+      questions: null,
+      answers: {},
+      streaming: false,
+      safety: { ...triage, status, trigger },
+      error: false,
+    }),
+  )
+  void scrollBottom()
+}
+
+async function onCorrectSafety(turn: Turn): Promise<void> {
+  if (!turn.safety || turn.safety.status === 'corrected' || sending.value) return
+  if (turn !== [...turns.value].reverse().find((entry) => entry.safety)) {
+    ElMessage.info('请核对最近一条安全提示')
+    return
+  }
+  sending.value = true
+  try {
+    if (activeId.value !== null) await correctSafety(activeId.value)
+    turn.safety = { ...turn.safety, status: 'corrected' }
+    void nextTick(() => inputRef.value?.focus())
+  } catch {
+    ElMessage.error('未能保存更正，请重试')
+  } finally {
+    sending.value = false
+  }
+}
+
+async function runStream(path: string, body: Record<string, unknown>): Promise<Turn> {
   const turn = reactive<Turn>({
     role: 'assistant',
     content: '',
@@ -212,6 +279,8 @@ async function runStream(path: string, body: Record<string, unknown>): Promise<v
     questions: null,
     answers: {},
     streaming: true,
+    safety: null,
+    error: false,
   })
   turns.value.push(turn)
   sending.value = true
@@ -219,11 +288,13 @@ async function runStream(path: string, body: Record<string, unknown>): Promise<v
     await streamChat(path, body, (ev) => {
       applyEvent(turn, ev)
       // delta 不逐字显示（见 runStream 状态行方案），只在工具/结果事件时滚动
-      if (ev.event === 'tool_start' || ev.event === 'tool_result' || ev.event === 'diag_final') {
+      if (ev.event === 'tool_start' || ev.event === 'tool_result' || ev.event === 'diag_final' || ev.event === 'safety') {
         void scrollBottom()
       }
     })
   } catch (err) {
+    // 网络/流中断同样视为「模型未完成」，允许人工直接预约
+    turn.error = true
     ElMessage.error(err instanceof Error ? err.message : '网络错误，请稍后重试')
   } finally {
     turn.streaming = false
@@ -231,6 +302,7 @@ async function runStream(path: string, body: Record<string, unknown>): Promise<v
     void refreshSessions()
     void scrollBottom()
   }
+  return turn
 }
 
 async function refreshSessions(): Promise<void> {
@@ -252,10 +324,14 @@ async function sendContent(content: string): Promise<void> {
       questions: null,
       answers: {},
       streaming: false,
+      safety: null,
+      error: false,
     }),
   )
   void scrollBottom()
-  await runStream(`/api/chat/sessions/${activeId.value}/send`, { content })
+  const resolving = unresolvedSafety.value
+  const reply = await runStream(`/api/chat/sessions/${activeId.value}/send`, { content })
+  if (resolving && !reply.safety && !reply.error) await openSession(activeId.value)
 }
 
 async function onSend(): Promise<void> {
@@ -263,6 +339,29 @@ async function onSend(): Promise<void> {
   if (!content || composerDisabled.value) return
   // 新账号/会话列表为空时输入框仍可用：自动建会话后再发，不能清空输入后静默 return
   if (activeId.value === null) {
+    // 先显示本地提示，再用独立接口记录；网络失败也不撤下提示。
+    const triage = assessTriage(content)
+    if (triage.level !== 'normal') {
+      input.value = ''
+      pushLocalSafety(triage, content)
+      sending.value = true
+      try {
+        const session = await createSession('安全提示')
+        activeId.value = session.id
+        await recordSafety(session.id, content)
+        await refreshSessions()
+      } catch {
+        ElMessage.warning('安全提示已在本机显示，未能同步到会话')
+      } finally {
+        sending.value = false
+      }
+      return
+    }
+    // 本地安全事件未决时，只有明确的否定/更正才允许继续
+    if (unresolvedSafety.value && !isExplicitResolution(content)) {
+      ElMessage.warning('此前的紧急提示尚未确认解除，请先确认现场是否安全')
+      return
+    }
     sending.value = true
     try {
       const s = await createSession(content.slice(0, 24))
@@ -293,6 +392,16 @@ function onVoiceError(message: string): void {
 
 async function quickAsk(question: string): Promise<void> {
   if (sending.value) return
+  // 快捷提问在建会话前先本地分流，紧急/待确认时只展示安全提示
+  const triage = assessTriage(question)
+  if (triage.level !== 'normal') {
+    pushLocalSafety(triage, question)
+    return
+  }
+  if (unresolvedSafety.value && !isExplicitResolution(question)) {
+    ElMessage.warning('请先确认现场安全，再开始新的诊断')
+    return
+  }
   try {
     const s = await createSession(question.slice(0, 24))
     await refreshSessions()
@@ -329,6 +438,23 @@ async function openSession(id: number): Promise<void> {
     const { messages, pending_questions } = await listMessages(id)
     if (seq !== openSeq) return
     for (const m of messages as HistoryMessage[]) {
+      if (m.role === 'safety') {
+        // 独立安全事件：刷新后从 role=safety 的 Message 还原
+        turns.value.push(
+          reactive<Turn>({
+            role: 'assistant',
+            content: '',
+            tools: [],
+            diag: null,
+            questions: null,
+            answers: {},
+            streaming: false,
+            safety: m.safety ?? null,
+            error: false,
+          }),
+        )
+        continue
+      }
       turns.value.push(
         reactive<Turn>({
           role: m.role,
@@ -339,6 +465,8 @@ async function openSession(id: number): Promise<void> {
           questions: null,
           answers: {},
           streaming: false,
+          safety: null,
+          error: false,
         }),
       )
     }
@@ -353,6 +481,8 @@ async function openSession(id: number): Promise<void> {
           questions: pending_questions,
           answers: {},
           streaming: false,
+          safety: null,
+          error: false,
         }),
       )
     }
@@ -381,6 +511,21 @@ async function submitAnswers(turn: Turn): Promise<void> {
     ElMessage.warning('请先点选或填写至少一项回答')
     return
   }
+  // 续答同样先本地分流：当前危险/语境不清时保留问题卡，先给安全提示（不误清待回答）
+  const triage = assessTriage(questions.map((q) => turn.answers[q.id] ?? '').join(' '))
+  if (triage.level !== 'normal') {
+    const trigger = pairs.map((p) => p.value).join(' ')
+    pushLocalSafety(triage, trigger)
+    sending.value = true
+    try {
+      await recordSafety(activeId.value, trigger)
+    } catch {
+      ElMessage.warning('安全提示已在本机显示，未能同步到会话')
+    } finally {
+      sending.value = false
+    }
+    return
+  }
   turn.questions = null
   const echo = questions
     .filter((q) => pairs.some((p) => p.id === q.id))
@@ -398,10 +543,15 @@ async function submitAnswers(turn: Turn): Promise<void> {
       questions: null,
       answers: {},
       streaming: false,
+      safety: null,
+      error: false,
     }),
   )
   void scrollBottom()
-  await runStream(`/api/chat/sessions/${activeId.value}/answers`, { answers: pairs })
+  const assistant = await runStream(`/api/chat/sessions/${activeId.value}/answers`, { answers: pairs })
+  // 后端判定仍需暂停（如「有没有冒烟？→是」）时把问题卡放回，便于修改回答，不误清待回答
+  if (assistant.safety || assistant.error) turn.questions = questions
+  else if (unresolvedSafety.value) await openSession(activeId.value)
 }
 
 /** 一键预约：诊断结论出现后，携带当前会话生成预约工单（摘要卡后端自动快照） */
@@ -415,6 +565,10 @@ function onBook(): void {
     ElMessage.warning('请先保存诊断会话')
     return
   }
+  if (unresolvedSafety.value) {
+    ElMessage.warning('此前的紧急提示尚未确认解除，请先确认现场安全再预约')
+    return
+  }
   bookTime.value = null
   bookNote.value = ''
   bookDialogVisible.value = true
@@ -423,6 +577,12 @@ function onBook(): void {
 async function submitBooking(): Promise<void> {
   if (!bookTime.value) {
     ElMessage.warning('请选择期望到店时间')
+    return
+  }
+  // 弹窗打开后若出现未决安全事件，禁止携带旧诊断摘要提交
+  if (unresolvedSafety.value) {
+    bookDialogVisible.value = false
+    ElMessage.warning('紧急情况尚未确认解除，已取消本次预约')
     return
   }
   booking.value = true
@@ -505,6 +665,7 @@ onMounted(async () => {
           <StatusChip v-if="hasPending" label="待补充信息" tone="warn" dot />
           <StatusChip v-if="role === 'admin' && latestDiag" label="已出结论" tone="ok" dot />
         </div>
+        <el-button type="danger" plain class="emergency-entry" @click="helpOpen = true">紧急求助</el-button>
         <el-button class="mobile-only" :icon="Operation" text aria-label="打开上下文" @click="contextOpen = true" />
       </header>
 
@@ -529,6 +690,15 @@ onMounted(async () => {
           <div v-if="turn.role === 'user'" class="bubble-row user">{{ turn.content }}</div>
 
           <div v-else class="assistant-block">
+            <!-- 紧急求助提示：三主题/五宽度/四角色通用；本地可用，刷新后由 role=safety 还原 -->
+            <EmergencyNotice
+              v-if="turn.safety"
+              :event="turn.safety"
+              :role="role"
+              :busy="sending"
+              @correct="onCorrectSafety(turn)"
+            />
+
             <!-- 工具时间线：查证过程语义化呈现（正在 X… / 已 X），让"先查证据再下结论"看得见 -->
             <div v-if="turn.tools.length" class="tool-timeline">
               <div
@@ -592,45 +762,69 @@ onMounted(async () => {
               </el-button>
             </div>
 
-            <!-- 三段式诊断卡片：严重度 + 结论 + 假设 + 步骤 + 待确认 -->
-            <div v-if="turn.diag" class="diag-card" :data-severity="turn.diag.severity">
+            <!-- 三段式诊断卡片：状态 + 严重度 + 结论 + 假设 + 步骤 + 待确认；incomplete 不显示虚假诊断 -->
+            <div
+              v-if="turn.diag"
+              class="diag-card"
+              :data-severity="turn.diag.severity"
+              :data-outcome="turn.diag.outcome ?? undefined"
+            >
               <div class="diag-head">
-                <SeverityBadge :severity="turn.diag.severity" />
-                <span class="diag-title">AI 诊断结论</span>
+                <SeverityBadge v-if="!outcomeMeta(turn)?.hideDiagnosis" :severity="turn.diag.severity" />
+                <StatusChip
+                  v-if="outcomeMeta(turn)"
+                  :label="outcomeMeta(turn)?.label ?? ''"
+                  :tone="outcomeMeta(turn)?.tone ?? 'neutral'"
+                  dot
+                />
+                <span class="diag-title">{{ outcomeMeta(turn)?.hideDiagnosis ? '诊断未完成' : 'AI 诊断结论' }}</span>
               </div>
-              <p class="diag-summary">{{ turn.diag.summary }}</p>
-              <div v-if="turn.diag.hypotheses?.length" class="diag-sec">
-                <p class="sec-title">可能原因</p>
-                <ul>
-                  <!-- 车主端不显示来源详情：hypotheses.evidence（依据 [1] …）不再渲染 -->
-                  <li v-for="(h, hi) in turn.diag.hypotheses" :key="hypTitle(h) || hi">{{ hypTitle(h) }}</li>
-                </ul>
-              </div>
-              <div v-if="turn.diag.steps?.length" class="diag-sec">
-                <p class="sec-title">建议检修步骤</p>
-                <ol>
-                  <li v-for="s in turn.diag.steps" :key="s">{{ s }}</li>
-                </ol>
-              </div>
-              <div v-if="turn.diag.pending_checks?.length" class="diag-sec">
-                <p class="sec-title">仍需到店确认</p>
-                <ul>
-                  <li v-for="c in turn.diag.pending_checks" :key="c">{{ c }}</li>
-                </ul>
-              </div>
-              <p v-if="evidenceLine(turn)" class="evidence-line">✓ {{ evidenceLine(turn) }}</p>
+              <template v-if="!outcomeMeta(turn)?.hideDiagnosis">
+                <p class="diag-summary">{{ turn.diag.summary }}</p>
+                <div v-if="turn.diag.hypotheses?.length" class="diag-sec">
+                  <p class="sec-title">可能原因</p>
+                  <ul>
+                    <!-- 车主端不显示来源详情：hypotheses.evidence（依据 [1] …）不再渲染 -->
+                    <li v-for="(h, hi) in turn.diag.hypotheses" :key="hypTitle(h) || hi">{{ hypTitle(h) }}</li>
+                  </ul>
+                </div>
+                <div v-if="turn.diag.steps?.length" class="diag-sec">
+                  <p class="sec-title">建议检修步骤</p>
+                  <ol>
+                    <li v-for="s in turn.diag.steps" :key="s">{{ s }}</li>
+                  </ol>
+                </div>
+                <div v-if="turn.diag.pending_checks?.length" class="diag-sec">
+                  <p class="sec-title">仍需到店确认</p>
+                  <ul>
+                    <li v-for="c in turn.diag.pending_checks" :key="c">{{ c }}</li>
+                  </ul>
+                </div>
+                <p v-if="evidenceLine(turn)" class="evidence-line">✓ {{ evidenceLine(turn) }}</p>
+              </template>
+              <p v-else class="diag-summary">
+                本次未能生成完整诊断结论，可直接预约进店或转人工，由工作人员协助判断。
+              </p>
               <el-button
-                v-if="turn.diag.severity !== 'green' && auth.user?.role === 'owner'"
+                v-if="canBook(turn)"
                 class="book-btn"
                 type="warning"
                 size="small"
                 @click="onBook"
               >
-                预约进店检修
+                {{ outcomeMeta(turn)?.hideDiagnosis ? '直接预约 / 转人工' : '预约进店检修' }}
               </el-button>
             </div>
 
-            <span v-if="turn.streaming && !turn.diag && turn.tools.length === 0" class="typing">
+            <!-- 模型/网络错误：无诊断结论时也可人工直接预约 -->
+            <div v-if="turn.error && !turn.diag" class="error-recover">
+              <p>本次服务出现异常，未生成诊断结论。</p>
+              <el-button v-if="auth.user?.role === 'owner'" type="warning" size="small" @click="onBook">
+                直接预约 / 转人工
+              </el-button>
+            </div>
+
+            <span v-if="turn.streaming && !turn.diag && !turn.safety && turn.tools.length === 0" class="typing">
               正在分析您的问题…
             </span>
           </div>
@@ -714,6 +908,16 @@ onMounted(async () => {
     </Sheet>
 
     <!-- 一键预约弹窗（全局唯一实例，诊断卡按钮打开） -->
+    <el-dialog v-model="helpOpen" title="紧急求助" width="min(92vw, 440px)" append-to-body>
+      <div class="help-content">
+        <strong>如有冒烟、起火或人员受伤，请先远离危险车辆。</strong>
+        <p>在安全处联系救援，说明位置、车辆情况和受伤人数。不要返回车内取物或自行拆检高压部件。</p>
+        <p v-for="phone in SAFETY_PHONES" :key="phone.number"><strong class="help-number">{{ phone.number }}</strong> {{ phone.label }}</p>
+        <p>中国大陆演示。请自行拨打，系统不会自动拨号、定位或派车。未触发提示不代表安全。</p>
+      </div>
+      <template #footer><el-button @click="helpOpen = false">关闭提示</el-button></template>
+    </el-dialog>
+
     <el-dialog v-model="bookDialogVisible" title="预约进店检修" width="min(92vw, 420px)">
       <el-form label-width="90px">
         <el-form-item label="到店时间">
@@ -731,7 +935,7 @@ onMounted(async () => {
       <p class="book-tip">提交后将自动携带车辆档案与本轮 AI 诊断摘要，门店无需复述问题。</p>
       <template #footer>
         <el-button @click="bookDialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="booking" @click="submitBooking">提交预约</el-button>
+        <el-button class="action-confirm" type="primary" :loading="booking" @click="submitBooking">提交预约</el-button>
       </template>
     </el-dialog>
   </div>
@@ -863,6 +1067,15 @@ onMounted(async () => {
   border-block-end: 1px solid var(--hmi-line);
   background: var(--hmi-chrome-bg);
 }
+
+.emergency-entry {
+  flex: none;
+  min-block-size: 44px;
+  margin-inline-start: auto;
+}
+
+.help-content { display: grid; gap: 0.9rem; line-height: 1.6; color: var(--hmi-text); }
+.help-number { font-size: 1.4rem; margin-inline-end: 0.5rem; }
 
 .title-block {
   display: flex;
@@ -1203,8 +1416,34 @@ onMounted(async () => {
   font-weight: 600;
 }
 
+.diag-card[data-outcome='incomplete'] {
+  border-inline-start-color: var(--hmi-danger);
+}
+
+.diag-card[data-outcome='reviewed'] {
+  border-inline-start-color: var(--hmi-ok);
+}
+
 .book-btn {
   align-self: flex-start;
+}
+
+.error-recover {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.4rem;
+  padding: 0.6rem 0.8rem;
+  border: 1px solid var(--hmi-warn-soft);
+  border-inline-start: 3px solid var(--hmi-warn);
+  border-radius: var(--hmi-radius);
+  background: var(--hmi-warn-soft);
+  font-size: var(--hmi-fs-2);
+  color: var(--hmi-text-2);
+}
+
+.error-recover p {
+  margin: 0;
 }
 
 .composer {
@@ -1317,7 +1556,8 @@ onMounted(async () => {
   }
 
   .chat-head {
-    padding-inline: 0.6rem;
+    gap: 0.25rem;
+    padding-inline: 0.4rem;
   }
 
   .head-meta {

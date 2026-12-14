@@ -47,6 +47,23 @@ describe('useTheme', () => {
     expect(syncClickFx).toHaveBeenLastCalledWith(false)
   })
 
+  it('系统变化只影响跟随系统，不覆盖主动选择的蔚蓝档案', async () => {
+    const listener = vi.fn()
+    const media = window.matchMedia('(prefers-color-scheme: dark)')
+    media.addEventListener = listener
+    window.matchMedia = () => media
+    const { initTheme, applyUserTheme } = await loadTheme()
+    initTheme()
+    const change = listener.mock.calls[0][1]
+    change({ matches: true })
+    expect(classes()).toBe('dark')
+    applyUserTheme('ba')
+    change({ matches: false })
+    expect(classes()).toContain('ba-theme')
+    applyUserTheme('system')
+    expect(classes()).toBe('light')
+  })
+
   it('未知的本地值回退为跟随系统', async () => {
     localStorage.setItem('nev2_theme', 'blue')
     const { useTheme } = await loadTheme()

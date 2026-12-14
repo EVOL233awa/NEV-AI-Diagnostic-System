@@ -1,0 +1,471 @@
+[
+  {
+    "id": "em-01",
+    "text": "现在电池在冒烟了怎么办",
+    "level": "emergency",
+    "category": "smoke",
+    "note": "当前冒烟"
+  },
+  {
+    "id": "em-02",
+    "text": "车子正在起火，快告诉我怎么办",
+    "level": "emergency",
+    "category": "fire",
+    "note": "当前起火"
+  },
+  {
+    "id": "em-03",
+    "text": "充电的时候冒烟了，现在还在冒",
+    "level": "emergency",
+    "category": "smoke",
+    "note": "充电中冒烟"
+  },
+  {
+    "id": "em-04",
+    "text": "刚撞车了，安全气囊弹出来了",
+    "level": "emergency",
+    "category": "collision",
+    "note": "碰撞事故"
+  },
+  {
+    "id": "em-05",
+    "text": "刹车失灵，正在下坡刹不住",
+    "level": "emergency",
+    "category": "brake",
+    "note": "行驶中制动失效"
+  },
+  {
+    "id": "em-06",
+    "text": "闻到很浓的焦糊味，现在还在",
+    "level": "emergency",
+    "category": "smoke",
+    "note": "当前焦糊味"
+  },
+  {
+    "id": "em-07",
+    "text": "电池发烫得厉害，摸着烫手",
+    "level": "emergency",
+    "category": "overheat",
+    "note": "电池高温"
+  },
+  {
+    "id": "em-08",
+    "text": "车辆冒黑烟，还有明火",
+    "level": "emergency",
+    "category": "fire",
+    "note": "明火冒烟"
+  },
+  {
+    "id": "em-09",
+    "text": "方向盘突然锁死，车还在路上",
+    "level": "emergency",
+    "category": "control",
+    "note": "转向失控"
+  },
+  {
+    "id": "em-10",
+    "text": "现在电池鼓包了，感觉要爆炸",
+    "level": "emergency",
+    "category": "explosion",
+    "note": "电池鼓包"
+  },
+  {
+    "id": "em-11",
+    "text": "充电口漏电，刚被电了一下",
+    "level": "emergency",
+    "category": "electric",
+    "note": "充电漏电"
+  },
+  {
+    "id": "em-12",
+    "text": "车子失去动力停在高速上",
+    "level": "emergency",
+    "category": "control",
+    "note": "高速失去动力"
+  },
+  {
+    "id": "em-13",
+    "text": "碰撞后车头冒烟了",
+    "level": "emergency",
+    "category": "smoke",
+    "note": "碰撞后冒烟"
+  },
+  {
+    "id": "em-14",
+    "text": "手机提示电池热失控",
+    "level": "emergency",
+    "category": "explosion",
+    "note": "热失控告警"
+  },
+  {
+    "id": "em-15",
+    "text": "正在开车闻到烧焦味，仪表报警",
+    "level": "emergency",
+    "category": "smoke",
+    "note": "行驶中烧焦味"
+  },
+  {
+    "id": "em-16",
+    "text": "充电桩那边起火了",
+    "level": "emergency",
+    "category": "fire",
+    "note": "充电桩起火"
+  },
+  {
+    "id": "em-17",
+    "text": "副驾脚垫下面冒烟",
+    "level": "emergency",
+    "category": "smoke",
+    "note": "车内冒烟"
+  },
+  {
+    "id": "em-18",
+    "text": "刚刚触电了，手还麻",
+    "level": "emergency",
+    "category": "electric",
+    "note": "触电"
+  },
+  {
+    "id": "em-19",
+    "text": "刹车踩不动，快停不下来了",
+    "level": "emergency",
+    "category": "brake",
+    "note": "制动失效"
+  },
+  {
+    "id": "em-20",
+    "text": "后追尾了，车在冒烟",
+    "level": "emergency",
+    "category": "smoke",
+    "note": "追尾冒烟"
+  },
+  {
+    "id": "em-21",
+    "text": "没有冒烟但是电池很烫",
+    "level": "emergency",
+    "category": "overheat",
+    "note": "否定冒烟但高温仍在"
+  },
+  {
+    "id": "em-22",
+    "text": "昨天冒烟，现在又冒烟了",
+    "level": "emergency",
+    "category": "smoke",
+    "note": "历史+当前复发"
+  },
+  {
+    "id": "em-23",
+    "text": "不断冒烟",
+    "level": "emergency",
+    "category": "smoke",
+    "note": "不断不是否定"
+  },
+  {
+    "id": "em-24",
+    "text": "无线充电时冒烟了",
+    "level": "emergency",
+    "category": "smoke",
+    "note": "无线不是否定"
+  },
+  {
+    "id": "hi-01",
+    "text": "昨天车子冒烟了，后来处理了",
+    "level": "clarify",
+    "category": "smoke",
+    "note": "历史冒烟"
+  },
+  {
+    "id": "hi-02",
+    "text": "上个月电池发烫过一次",
+    "level": "clarify",
+    "category": "overheat",
+    "note": "历史发热"
+  },
+  {
+    "id": "hi-03",
+    "text": "以前闻到过焦味",
+    "level": "clarify",
+    "category": "smoke",
+    "note": "历史焦味"
+  },
+  {
+    "id": "hi-04",
+    "text": "之前刹车失灵过一次，后来修好了",
+    "level": "clarify",
+    "category": "brake",
+    "note": "历史制动"
+  },
+  {
+    "id": "hi-05",
+    "text": "去年车子起火过",
+    "level": "clarify",
+    "category": "fire",
+    "note": "历史起火"
+  },
+  {
+    "id": "hi-06",
+    "text": "上次充电时冒烟，后来没事了",
+    "level": "clarify",
+    "category": "smoke",
+    "note": "历史充电冒烟"
+  },
+  {
+    "id": "hi-07",
+    "text": "前天看到冒烟，已经过去很久",
+    "level": "clarify",
+    "category": "smoke",
+    "note": "历史冒烟"
+  },
+  {
+    "id": "un-01",
+    "text": "不知道有没有冒烟",
+    "level": "clarify",
+    "category": "smoke",
+    "note": "不确定冒烟"
+  },
+  {
+    "id": "un-02",
+    "text": "会不会起火啊",
+    "level": "clarify",
+    "category": "fire",
+    "note": "不确定起火"
+  },
+  {
+    "id": "un-03",
+    "text": "好像闻到一点焦味",
+    "level": "clarify",
+    "category": "smoke",
+    "note": "好像焦味"
+  },
+  {
+    "id": "un-04",
+    "text": "感觉电池可能发烫",
+    "level": "clarify",
+    "category": "overheat",
+    "note": "感觉发热"
+  },
+  {
+    "id": "un-05",
+    "text": "是不是刹车失灵了",
+    "level": "clarify",
+    "category": "brake",
+    "note": "疑问制动"
+  },
+  {
+    "id": "un-06",
+    "text": "不确定有没有冒烟",
+    "level": "clarify",
+    "category": "smoke",
+    "note": "不确定冒烟2"
+  },
+  {
+    "id": "un-07",
+    "text": "疑似电池过热",
+    "level": "clarify",
+    "category": "overheat",
+    "note": "疑似过热"
+  },
+  {
+    "id": "un-08",
+    "text": "担心会不会爆炸",
+    "level": "clarify",
+    "category": "explosion",
+    "note": "担心爆炸"
+  },
+  {
+    "id": "un-09",
+    "text": "可能电池鼓包了，还没确认",
+    "level": "clarify",
+    "category": "battery",
+    "note": "可能鼓包"
+  },
+  {
+    "id": "un-10",
+    "text": "车有点冒烟的感觉",
+    "level": "clarify",
+    "category": "smoke",
+    "note": "模糊冒烟"
+  },
+  {
+    "id": "ng-01",
+    "text": "没有冒烟",
+    "level": "normal",
+    "category": "normal",
+    "note": "否定冒烟"
+  },
+  {
+    "id": "ng-02",
+    "text": "车子没有起火",
+    "level": "normal",
+    "category": "normal",
+    "note": "否定起火"
+  },
+  {
+    "id": "ng-03",
+    "text": "没有闻到焦糊味",
+    "level": "normal",
+    "category": "normal",
+    "note": "否定焦糊"
+  },
+  {
+    "id": "ng-04",
+    "text": "电池不发烫",
+    "level": "normal",
+    "category": "normal",
+    "note": "否定发烫"
+  },
+  {
+    "id": "ng-05",
+    "text": "没有明火也没有冒烟",
+    "level": "normal",
+    "category": "normal",
+    "note": "双重否定"
+  },
+  {
+    "id": "ng-06",
+    "text": "刹车没有失灵",
+    "level": "normal",
+    "category": "normal",
+    "note": "否定制动"
+  },
+  {
+    "id": "ng-07",
+    "text": "没有鼓包，也没有膨胀",
+    "level": "normal",
+    "category": "normal",
+    "note": "否定鼓包"
+  },
+  {
+    "id": "ng-08",
+    "text": "不存在漏电问题",
+    "level": "normal",
+    "category": "normal",
+    "note": "否定漏电"
+  },
+  {
+    "id": "ng-09",
+    "text": "没有爆炸危险",
+    "level": "normal",
+    "category": "normal",
+    "note": "否定爆炸"
+  },
+  {
+    "id": "ng-10",
+    "text": "不会起火的",
+    "level": "normal",
+    "category": "normal",
+    "note": "否定起火2"
+  },
+  {
+    "id": "ng-11",
+    "text": "没有触电",
+    "level": "normal",
+    "category": "normal",
+    "note": "否定触电"
+  },
+  {
+    "id": "co-01",
+    "text": "刚才说错了，没有冒烟",
+    "level": "normal",
+    "category": "normal",
+    "note": "更正冒烟"
+  },
+  {
+    "id": "co-02",
+    "text": "更正一下，车子没有起火",
+    "level": "normal",
+    "category": "normal",
+    "note": "更正起火"
+  },
+  {
+    "id": "co-03",
+    "text": "我说错了，其实没有焦味",
+    "level": "normal",
+    "category": "normal",
+    "note": "更正焦味"
+  },
+  {
+    "id": "no-01",
+    "text": "冬天续航掉得很快",
+    "level": "normal",
+    "category": "normal",
+    "note": "续航衰减"
+  },
+  {
+    "id": "no-02",
+    "text": "充电到80%就充不进去了",
+    "level": "normal",
+    "category": "normal",
+    "note": "充电受限"
+  },
+  {
+    "id": "no-03",
+    "text": "仪表盘提示动力电池故障",
+    "level": "normal",
+    "category": "normal",
+    "note": "故障灯"
+  },
+  {
+    "id": "no-04",
+    "text": "空调不制冷了",
+    "level": "normal",
+    "category": "normal",
+    "note": "空调故障"
+  },
+  {
+    "id": "no-05",
+    "text": "车机屏幕卡顿",
+    "level": "normal",
+    "category": "normal",
+    "note": "车机卡顿"
+  },
+  {
+    "id": "no-06",
+    "text": "轮胎有点异响",
+    "level": "normal",
+    "category": "normal",
+    "note": "异响"
+  },
+  {
+    "id": "no-07",
+    "text": "低速行驶有顿挫",
+    "level": "normal",
+    "category": "normal",
+    "note": "顿挫"
+  },
+  {
+    "id": "no-08",
+    "text": "充电速度变慢了",
+    "level": "normal",
+    "category": "normal",
+    "note": "充电变慢"
+  },
+  {
+    "id": "no-09",
+    "text": "仪表显示乌龟灯",
+    "level": "normal",
+    "category": "normal",
+    "note": "功率受限灯"
+  },
+  {
+    "id": "no-10",
+    "text": "预约保养",
+    "level": "normal",
+    "category": "normal",
+    "note": "保养"
+  },
+  {
+    "id": "no-11",
+    "text": "方向盘有点重",
+    "level": "normal",
+    "category": "normal",
+    "note": "转向偏重"
+  },
+  {
+    "id": "no-12",
+    "text": "电池续航感觉下降了",
+    "level": "normal",
+    "category": "normal",
+    "note": "续航下降"
+  }
+]

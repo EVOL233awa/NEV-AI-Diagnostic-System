@@ -47,14 +47,14 @@ from urllib.parse import urlparse
 from backend.core import pricing
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-DATA_DIR = BASE_DIR / "data"
+DATA_DIR = Path(os.environ["NEV_DATA_DIR"]) if os.environ.get("NEV_DATA_DIR") else BASE_DIR / "data"
 # 测试/多实例可用 NEV_CONFIG_PATH 指向隔离配置；默认仍是 data/config.json
 CONFIG_PATH = Path(os.environ.get("NEV_CONFIG_PATH") or (DATA_DIR / "config.json"))
 DB_PATH = DATA_DIR / "data.db"
 LOG_DIR = DATA_DIR / "logs"
 FRONTEND_DIST = BASE_DIR / "frontend" / "dist"
 
-APP_TITLE = "新能源汽车 AI 智能诊断系统 2.2"
+APP_TITLE = "新能源汽车 AI 智能诊断系统 2.3"
 APP_VERSION = "2.2.1"
 
 SCHEMA_VERSION = 2

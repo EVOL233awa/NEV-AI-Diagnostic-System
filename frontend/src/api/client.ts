@@ -68,6 +68,7 @@ export interface LoginResp {
 }
 
 export interface HealthResp {
+  demo?: boolean
   ok: boolean
   app: string
   version: string
@@ -122,7 +123,21 @@ export async function transcribeAudio(
   return data
 }
 
+export interface KbApplicability {
+  brand?: string
+  series?: string
+  model_year?: string
+  trim?: string
+  power_type?: string
+  source_version?: string
+  review_status?: 'approved' | 'pending' | 'rejected'
+  reviewed_by?: number | null
+  reviewed_at?: string | null
+  review_note?: string
+}
+
 export interface KbDocumentInfo {
+  applicability: KbApplicability | null
   id: number
   title: string
   filename: string
@@ -142,6 +157,8 @@ export interface KbChunkInfo {
 }
 
 export interface KbSearchHit {
+  applicability: KbApplicability | null
+  scope_match: 'general' | 'vehicle'
   chunk_id: number
   document: string
   category: string
@@ -171,9 +188,27 @@ export async function deleteKbDocument(docId: number): Promise<void> {
   await http.delete(`/api/kb/documents/${docId}`)
 }
 
-export async function kbSearch(query: string, category: string | null, topK: number): Promise<KbSearchHit[]> {
+export async function getKbScopeOptions(): Promise<{
+  brands: string[]; series: string[]; model_years: string[]; power_types: string[]; trims: string[]
+}> {
+  return (await http.get('/api/kb/scope-options')).data
+}
+
+export async function updateKbDocument(id: number, input: Partial<Pick<KbDocumentInfo,
+  'title' | 'category' | 'source_url' | 'source_note' | 'applicability'>>): Promise<KbDocumentInfo> {
+  return (await http.patch<KbDocumentInfo>(`/api/kb/documents/${id}`, input)).data
+}
+
+export async function reviewKbDocument(id: number, input: {
+  status: 'approved' | 'pending' | 'rejected'; note?: string
+}): Promise<KbDocumentInfo> {
+  return (await http.post<KbDocumentInfo>(`/api/kb/documents/${id}/review`, input)).data
+}
+
+export async function kbSearch(query: string, category: string | null, topK: number, vehicleId?: number | null): Promise<KbSearchHit[]> {
   const { data } = await http.post<{ results: KbSearchHit[] }>('/api/kb/search', {
     query,
+    vehicle_id: vehicleId,
     category: category || null,
     top_k: topK,
   })
@@ -244,6 +279,10 @@ export function normalizeSummaryCard(raw: SummaryCard | null | undefined): Norma
 
 export interface AppointmentInfo {
   id: number
+  work_order_id?: number | null
+  work_order_no?: string | null
+  /** 关联工单状态（pending/arrived/... 见 WorkOrderStatus）；未转工单时为 null。 */
+  work_order_status?: string | null
   status: AppointmentStatus
   appointment_time: string | null
   summary_card: SummaryCard | null
@@ -278,12 +317,16 @@ export async function fetchAppointmentDetail(id: number): Promise<AppointmentInf
   return data
 }
 
-export async function acceptAppointment(id: number, input: { appointment_time?: string; shop_note?: string }): Promise<void> {
-  await http.post(`/api/appointments/${id}/accept`, input)
-}
-
-export async function completeAppointment(id: number, repairResult: string): Promise<void> {
-  await http.post(`/api/appointments/${id}/complete`, { repair_result: repairResult })
+/** 店员接单由本人负责、自动分配工位；管理员必须指定店员，可选工位。 */
+export async function acceptAppointment(
+  id: number,
+  input: { duration_minutes: number; bay_no?: string | null; shop_note?: string; tech_id?: number },
+): Promise<{ id: number; status: AppointmentStatus; work_order_id: number }> {
+  const { data } = await http.post<{ id: number; status: AppointmentStatus; work_order_id: number }>(
+    `/api/appointments/${id}/accept`,
+    input,
+  )
+  return data
 }
 
 export async function cancelAppointment(id: number, reason: string): Promise<void> {
@@ -326,11 +369,13 @@ export interface VehicleInfo {
   brand: string
   model_name: string
   model_year: string
+  trim_name: string
   power_type: string
   notes: string
   mileage: number | null
   is_default: boolean
   history?: DiagBrief[]
+  repairs?: { id: number; completed_at: string; result: string; rework: boolean }[]
 }
 
 export async function listMyVehicles(): Promise<VehicleInfo[]> {
@@ -399,8 +444,12 @@ export async function createAdminUser(input: {
   return data
 }
 
-export async function updateAdminUser(id: number, input: { display_name?: string; role?: string; disabled?: boolean }): Promise<void> {
-  await http.patch(`/api/admin/users/${id}`, input)
+export async function updateAdminUser(
+  id: number,
+  input: { display_name?: string; role?: string; disabled?: boolean },
+): Promise<{ affected_orders?: number }> {
+  const { data } = await http.patch<{ affected_orders?: number }>(`/api/admin/users/${id}`, input)
+  return data
 }
 
 export async function resetAdminUserPassword(id: number): Promise<{ password: string }> {

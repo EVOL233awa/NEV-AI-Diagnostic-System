@@ -4,6 +4,12 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Search, Upload } from '@element-plus/icons-vue'
 import {
   deleteKbDocument,
+  getKbScopeOptions,
+  reviewKbDocument,
+  updateKbDocument,
+  searchVehicles,
+  type KbApplicability,
+  type VehicleInfo,
   kbSearch,
   listKbChunks,
   listKbDocuments,
@@ -15,6 +21,41 @@ import {
 import EmptyState from '../components/EmptyState.vue'
 import PageHeader from '../components/layout/PageHeader.vue'
 import StatusChip from '../components/StatusChip.vue'
+
+import KnowledgeScope from '../components/KnowledgeScope.vue'
+
+const uploadScope = ref<KbApplicability>({})
+const editScope = ref<KbApplicability>({})
+const options = ref<Awaited<ReturnType<typeof getKbScopeOptions>>>()
+const vehicleId = ref<number>()
+const vehicles = ref<VehicleInfo[]>([])
+const editing = ref(false)
+const busy = ref(false)
+const reviewLabels = { approved: '可检索', pending: '待审核', rejected: '已撤下' }
+
+function scopeLabel(a: KbApplicability | null): string {
+  return [a?.brand, a?.series, a?.model_year, a?.trim, a?.power_type].filter(Boolean).join(' · ') || '通用资料'
+}
+
+async function findVehicles(q: string): Promise<void> {
+  vehicles.value = q.trim() ? await searchVehicles(q.trim()) : []
+}
+
+async function saveScope(doc: KbDocumentInfo, decision?: 'approved' | 'rejected'): Promise<void> {
+  busy.value = true
+  try {
+    const saved = decision ? await reviewKbDocument(doc.id, { status: decision })
+      : await updateKbDocument(doc.id, { applicability: { ...editScope.value, review_status: 'pending' } })
+    Object.assign(doc, saved)
+    editing.value = false
+    hits.value = []
+    ElMessage.success(decision ? reviewLabels[decision] : '范围已保存，审核通过后参与检索')
+  } catch {
+    ElMessage.error('保存失败，请核对适用范围后重试')
+  } finally {
+    busy.value = false
+  }
+}
 
 const docs = ref<KbDocumentInfo[]>([])
 const docQuery = ref('')
@@ -60,7 +101,7 @@ const filteredDocs = computed(() => {
   const q = docQuery.value.trim().toLowerCase()
   const sorted = [...docs.value].sort((a, b) => a.title.localeCompare(b.title, 'zh-CN'))
   if (!q) return sorted
-  return sorted.filter((doc) => [doc.title, doc.category, doc.source_note].join(' ').toLowerCase().includes(q))
+  return sorted.filter((doc) => [doc.title, doc.category, doc.source_note, scopeLabel(doc.applicability)].join(' ').toLowerCase().includes(q))
 })
 
 /* ---------- 文档预览 ---------- */
@@ -74,6 +115,7 @@ const previewDoc = computed(() => docs.value.find((d) => d.id === previewDocId.v
 const fullText = computed(() => previewChunks.value.map((c) => c.content).join('\n\n'))
 
 function selectDoc(doc: KbDocumentInfo): void {
+  editing.value = false
   previewDocId.value = doc.id
   previewChunks.value = []
   expandedChunks.value = []
@@ -126,8 +168,11 @@ async function doUpload(): Promise<void> {
     if (uploadForm.source_url) form.append('source_url', uploadForm.source_url)
     if (uploadForm.source_note) form.append('source_note', uploadForm.source_note)
     if (uploadForm.markdown_text.trim()) form.append('markdown_text', uploadForm.markdown_text)
+    form.append('applicability', JSON.stringify(uploadScope.value))
+    form.append('review_status', 'pending')
     const resp = await uploadKbDocument(form)
-    ElMessage.success(`已入库：${resp.title}（${resp.chunk_count} 块）`)
+    uploadScope.value = {}
+    ElMessage.success(`待审核：${resp.title}（${resp.chunk_count} 块）`)
     uploadForm.title = ''
     uploadForm.markdown_text = ''
     uploadForm.file = null
@@ -161,21 +206,24 @@ async function doSearch(): Promise<void> {
   if (!searchForm.query.trim()) return
   searching.value = true
   try {
-    hits.value = await kbSearch(searchForm.query.trim(), searchForm.category || null, searchForm.topK)
+    hits.value = await kbSearch(searchForm.query.trim(), searchForm.category || null, searchForm.topK, vehicleId.value)
     if (hits.value.length === 0) ElMessage.info('无命中结果')
   } finally {
     searching.value = false
   }
 }
 
-function statusTone(status: string): 'ok' | 'warn' | 'danger' | 'neutral' {
-  if (status === 'ready' || status === 'ok') return 'ok'
-  if (status === 'parsing') return 'warn'
-  if (status === 'failed') return 'danger'
-  return 'neutral'
+function parseStatus(status: string) {
+  if (status === 'ready' || status === 'ok') return { label: '已解析', tone: 'ok' } as const
+  if (status === 'parsing') return { label: '解析中', tone: 'warn' } as const
+  if (status === 'failed') return { label: '解析失败', tone: 'danger' } as const
+  return { label: status, tone: 'neutral' } as const
 }
 
-onMounted(refresh)
+onMounted(async () => {
+  await refresh()
+  options.value = await getKbScopeOptions()
+})
 </script>
 
 <template>
@@ -193,7 +241,7 @@ onMounted(refresh)
           <h3>文档清单</h3>
           <span class="hmi-sub">{{ filteredDocs.length }} / {{ docs.length }}</span>
         </div>
-        <el-input v-model="docQuery" placeholder="搜索标题 / 类别 / 来源" clearable size="small" class="doc-search" aria-label="搜索知识库文档" />
+        <el-input v-model="docQuery" placeholder="搜索标题 / 车型 / 类别 / 来源" clearable size="small" class="doc-search" aria-label="搜索知识库文档" />
         <div class="doc-list">
           <button
             v-for="doc in filteredDocs"
@@ -206,11 +254,11 @@ onMounted(refresh)
           >
             <span class="doc-title">{{ doc.title }}</span>
             <span class="doc-meta">
-              <span>{{ catLabel(doc.category) }}</span>
+              <span>{{ catLabel(doc.category) }} · {{ reviewLabels[doc.applicability?.review_status ?? 'approved'] }}</span>
               <span class="hmi-mono">{{ doc.chunk_count }} 块</span>
             </span>
             <span class="doc-status">
-              <StatusChip :label="doc.status" :tone="statusTone(doc.status)" />
+              <StatusChip v-bind="parseStatus(doc.status)" />
             </span>
           </button>
           <EmptyState v-if="filteredDocs.length === 0" title="没有匹配文档" compact />
@@ -225,13 +273,28 @@ onMounted(refresh)
                 <div>
                   <h3>{{ previewDoc.title }}</h3>
                   <p class="hmi-sub">
-                    {{ catLabel(previewDoc.category) }} · {{ previewDoc.chunk_count }} 块 · 状态 {{ previewDoc.status }}
+                    {{ catLabel(previewDoc.category) }} · {{ previewDoc.chunk_count }} 块 · {{ parseStatus(previewDoc.status).label }}
                     <span v-if="previewDoc.source_note"> · 来源：{{ previewDoc.source_note }}</span>
                   </p>
                 </div>
                 <el-button type="danger" plain size="small" @click="doDelete(previewDoc)">删除</el-button>
               </div>
 
+              <p class="scope-desc">{{ scopeLabel(previewDoc.applicability) }} · {{ previewDoc.applicability?.source_version || '未标注版本' }}</p>
+              <el-form v-if="editing" label-position="top">
+                <KnowledgeScope v-model="editScope" :options="options" />
+                <div class="scope-actions">
+                  <el-button type="primary" :loading="busy" @click="saveScope(previewDoc)">保存并待审</el-button>
+                  <el-button :disabled="busy" @click="editing = false">取消</el-button>
+                </div>
+              </el-form>
+              <div v-else class="scope-actions">
+                <el-button :disabled="busy" @click="editScope = { ...previewDoc.applicability }; editing = true">编辑适用范围</el-button>
+                <el-button class="action-confirm" v-if="previewDoc.applicability?.review_status && previewDoc.applicability.review_status !== 'approved'"
+                  type="primary" :loading="busy" @click="saveScope(previewDoc, 'approved')">审核通过</el-button>
+                <el-button v-if="previewDoc.applicability?.review_status !== 'rejected'" :loading="busy"
+                  @click="saveScope(previewDoc, 'rejected')">撤下</el-button>
+              </div>
               <h4 class="sub-title">分片预览 <span class="hmi-sub">（点开查看原文块）</span></h4>
               <div v-loading="previewLoading">
                 <el-collapse v-if="previewChunks.length" v-model="expandedChunks" class="chunk-collapse">
@@ -289,11 +352,18 @@ onMounted(refresh)
                   <el-input v-model="uploadForm.source_note" placeholder="可溯源要求" />
                 </el-form-item>
               </div>
-              <el-button type="primary" :icon="Upload" :loading="uploading" @click="doUpload">解析入库</el-button>
+              <KnowledgeScope v-model="uploadScope" :options="options" />
+              <el-button type="primary" :icon="Upload" :loading="uploading" @click="doUpload">解析并提交审核</el-button>
             </el-form>
           </el-tab-pane>
 
           <el-tab-pane label="检索测试" name="search">
+            <el-select v-model="vehicleId" filterable clearable remote :remote-method="findVehicles" @change="hits = []"
+              aria-label="测试车辆" placeholder="输入车系或配置选择车辆，留空仅检索通用资料">
+              <el-option v-for="v in vehicles" :key="v.id" :value="v.id"
+                :label="[v.model_name, v.model_year, v.trim_name, v.plate_no].filter(Boolean).join(' · ')" />
+            </el-select>
+            <p v-if="vehicleId && hits.length && !hits.some(hit => hit.scope_match === 'vehicle')" class="hmi-sub">未命中适用车型资料，以下仅供通用参考。</p>
             <div class="search-row">
               <el-input
                 v-model="searchForm.query"
@@ -315,7 +385,7 @@ onMounted(refresh)
               <article v-for="hit in hits" :key="hit.chunk_id" class="hit">
                 <header class="hit-head">
                   <span class="hit-doc">{{ hit.document }}</span>
-                  <span class="hit-sec">{{ hit.section }}</span>
+                  <span class="hit-sec">{{ hit.section }} · {{ scopeLabel(hit.applicability) }}</span>
                   <span class="hit-meta hmi-mono">score {{ hit.score.toFixed(4) }} · {{ hit.legs.join('+') }}</span>
                 </header>
                 <p class="hit-content">{{ hit.content }}</p>
@@ -330,6 +400,10 @@ onMounted(refresh)
 </template>
 
 <style scoped>
+.scope-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+.scope-actions .el-button { margin: 0; min-block-size: 44px; }
+.scope-desc { overflow-wrap: anywhere; }
+
 .kb-layout {
   display: grid;
   grid-template-columns: 300px minmax(0, 1fr);

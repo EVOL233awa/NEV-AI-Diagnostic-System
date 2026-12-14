@@ -10,9 +10,9 @@ A multi-role AI diagnosis and service-booking platform for new energy vehicle re
 
 Version 1.0 was a front-end-only prototype that called the model directly from the browser. Version 2.1 is a full-stack Agentic RAG system: one Python process serves both `/api/*` and the front end, while SQLite stores business data, vector indexes and full-text indexes. Moving to another machine is a directory copy.
 
-The system has four roles: vehicle owners describe a fault and receive a structured diagnosis card with one-click booking; staff accept or reschedule work orders, record repair results and contribute cases; admins handle diagnosis QC, the knowledge base, members, statistics and audit logs; the deployer maintains models, search, speech recognition and quotas through a separate superadmin console.
+The system has four roles: vehicle owners describe a fault and receive a structured diagnosis card with one-click booking; staff accept bookings and handle their own work orders, record repair results and contribute cases; admins handle dispatch, transfer approval, diagnosis QC, the knowledge base, members, statistics and audit logs; the deployer maintains models, search, speech recognition and quotas through a separate superadmin console.
 
-Online demo: <https://nev.evoidngc.top> (initial password = username)
+Online demo (may differ from this branch): <https://nev.evoidngc.top> (initial password = username)
 
 | Account | Role |
 |---|---|
@@ -26,19 +26,38 @@ Online demo: <https://nev.evoidngc.top> (initial password = username)
 
 More docs: [Technical Architecture](docs/技术架构设计.md) · [User Guide](docs/操作指南.md) · [CHANGELOG](CHANGELOG.md)
 
+## Isolated local demo
+
+No deployment configuration or model key is needed for the local demo:
+
+```bash
+python -m pip install -r requirements.txt
+npm --prefix frontend ci
+npm --prefix frontend run build
+python -m backend.demo --port 8610
+```
+
+Open the [local demo](http://127.0.0.1:8610). Use the accounts above and the demo-only second staff account `staff002` (initial password matches the username) to test handoffs; the disposable local demo alone uses `LocalDemo230` for `superadmin`. Every run creates a fresh database, removed on normal exit. Do not use personal data. Scripted model responses use real local retrieval and are not vehicle validation. See the [operator guide](docs/操作指南.md) for six scenarios.
+
 ## Features
 
 **Agentic diagnosis**
 The model autonomously calls knowledge-base search, DTC lookup, web verification, vehicle-profile and follow-up tools. The diagnosis stages (intake → hypothesis → verification → conclusion) and evidence IDs (E1, E2…) are stored with the conversation, so admins can review the hypothesis ↔ evidence mapping. Browser speech-to-text fills the input box only; the result is not persisted.
 
 **Retrieval and knowledge base**
-The built-in knowledge base has 300+ entries (195 OBD-II codes and 105 EV knowledge sections), chunked by document structure. bge-m3 vector recall is followed by cloud reranking; if the embedding service is unavailable or returns no results, retrieval falls back to BM25 keyword search. Retrieval quality is guarded by a 50-case evaluation gate (100% top-3 hit rate).
+The built-in knowledge base has 300+ entries (195 OBD-II codes and 105 EV knowledge sections), chunked by document structure. bge-m3 vector recall is followed by cloud reranking; if the embedding service is unavailable or returns no results, retrieval falls back to BM25 keyword search. Retrieval quality is guarded by a 50-case evaluation gate (retrieval, not diagnostic accuracy).
+
+**Vehicle-specific knowledge and reports**
+Reviewed documents are filtered by model, year, trim and powertrain. Technicians can review, correct and confirm fault codes and measurements from text PDFs, CSVs and screenshots. Originals stay separate from the knowledge base. Screenshots require a local OCR engine; manual entry remains available. Convert scanned PDFs to images first.
+
+**Intake and review**
+Emergency guidance never places a call or dispatches help and cannot guarantee safety. Staff can register walk-ins without accounts. Accepting a booking checks staff availability, assigns a free bay and creates a work order in one transaction. Unscheduled orders get a bay at check-in. Only administrators can select or change a bay. The assignee can request a transfer with a reason and optional notes. Only an administrator can select the next staff member. Responsibility changes on approval. Administrators do not perform repairs. Verified repairs take precedence on subsequent visits. Deployers can check readiness, schedule SQLite and attachment snapshots and restore into a new directory.
 
 **Service loop**
-Diagnosis card → one-click booking → staff accept/reschedule → repair result → case submitted for admin approval → HTML printout. A state machine governs transitions, and new orders trigger a 30-second polling reminder. Owners decide whether staff may view the original conversation.
+Diagnosis card → one-click booking → staff acceptance or admin assignment → check-in and repair by the assignee → repair result → case submitted for admin approval → HTML printout. A state machine governs transitions. Owners decide whether staff may view the original conversation.
 
 **Four consoles**
-17 routes share one app shell, sidebar, top bar and mobile tab bar, with five responsive widths from 360 to 1440. Dark cockpit theme, light print theme, and system/light/dark/Blue Archive appearance options; PWA install, keyboard focus and 44px touch targets.
+All consoles share one app shell, sidebar, top bar and mobile tab bar, with five responsive widths from 360 to 1440. Dark cockpit theme, light print theme, and system/light/dark/Blue Archive appearance options; PWA install, keyboard focus and 44px touch targets.
 
 **Administration and operations**
 Admins get diagnosis QC, knowledge-base management with a retrieval test bench, case approval (including the case settlement switch), member roles, statistics and audit logs. The superadmin console configures the main model (including aux key), embeddings, reranking, web search, ASR, quotas and agent parameters online, with hot reload and one-way key masking. Search and ASR usage record calls, duration and estimated cost in CNY; per-user or global daily quotas are optional and unlimited by default.
@@ -88,7 +107,7 @@ flowchart LR
     style ext fill:#14161c,stroke:#4b5563,color:#9aa4b2
 ```
 
-One process serves both API and pages; business data, vector indexes and full-text indexes all live in SQLite, with no external middleware. The model, embedding, reranking, search and ASR services are replaceable external services: if one is unavailable, only that capability degrades and the main flow continues.
+One process serves both API and pages; business data, vector indexes and full-text indexes all live in SQLite, with no external middleware. The model, embedding, reranking, search and ASR services are replaceable external services: if the primary model fails, that turn cannot finish; manual booking and repair workflows remain available.
 
 ### Directory layout
 
@@ -106,8 +125,8 @@ backend/
     quota.py             search/ASR quotas and usage
   rag/                   vector retrieval, BM25, reranking, chunk ingestion, evaluation gate
   seed/                  demo accounts, demo vehicle, built-in knowledge base
-frontend/                Vue 3 + TypeScript + Vite + Element Plus (17 routes)
-tests/                   pytest regression suite (247 cases)
+frontend/                Vue 3 + TypeScript + Vite + Element Plus
+tests/                   pytest regression suite
 docs/                    architecture, user guide, screenshots
 data/                    runtime: config.json / data.db / logs/ (not committed)
 ```
@@ -199,11 +218,11 @@ Known limitations:
 
 ```bash
 python -m pip install -r requirements-dev.txt
-python -m pytest tests/            # 247 passed, offline temp DB, real data/ untouched
+python -m pytest tests/            # offline temp DB, real data/ untouched
 cd frontend && npm run typecheck && npm run test && npm run build
 ```
 
-The front-end Vitest suite has 24 cases covering the recording state machine, WAV encoding, summary-card normalization and appearance switching. The back end covers chunking and retrieval, context compression, tool-call consistency, evidence chain, permission matrix, appointment transitions, privacy gate, ASR quotas, search fallback, login rate limiting, config migration and atomic writes; all external model calls are mocked.
+The front-end Vitest suite covers triage, work orders, the recording state machine, WAV encoding, summary-card normalization and appearance switching. The back end covers chunking and retrieval, context compression, tool-call consistency, evidence chain, permission matrix, appointment transitions, privacy gate, ASR quotas, search fallback, login rate limiting, config migration and atomic writes; all external model calls are mocked.
 
 ## References
 

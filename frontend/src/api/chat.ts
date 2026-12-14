@@ -3,6 +3,7 @@
  * send/answers 走 fetch POST + ReadableStream（axios 不便处理流），其余走 http 实例。
  */
 import { TOKEN_KEY, getApiBase, handleAuthExpired, http } from './client'
+import type { TriageResult } from '../utils/triage'
 
 export interface SessionInfo {
   id: number
@@ -22,12 +23,54 @@ export interface DiagHypothesis {
   title: string
 }
 
+/** 诊断可信状态（由诊断组计算）：未提供时按历史结论处理。 */
+export type DiagOutcome =
+  | 'preliminary'
+  | 'needs_visit'
+  | 'insufficient'
+  | 'incomplete'
+  | 'reviewed'
+  | 'legacy'
+
 export interface DiagResult {
   severity: 'green' | 'yellow' | 'red'
   summary: string
   hypotheses: DiagHypothesis[]
   steps: string[]
   pending_checks: string[]
+  /** 诊断可信状态；缺省（旧记录/诊断组未接入）时不展示状态标签 */
+  outcome?: DiagOutcome
+}
+
+export type ChipToneName = 'neutral' | 'accent' | 'ok' | 'warn' | 'danger' | 'info'
+
+export interface DiagOutcomeMeta {
+  label: string
+  tone: ChipToneName
+  /** incomplete 时不显示可能误导的诊断内容 */
+  hideDiagnosis: boolean
+  /** 允许人工直接预约/转人工 */
+  bookable: boolean
+}
+
+/** 诊断状态 → 展示口径（未知/缺省返回 null，保持原有诊断卡样式）。 */
+export function diagOutcomeMeta(outcome?: string | null): DiagOutcomeMeta | null {
+  switch (outcome) {
+    case 'preliminary':
+      return { label: '初步判断', tone: 'info', hideDiagnosis: false, bookable: false }
+    case 'needs_visit':
+      return { label: '建议到店', tone: 'warn', hideDiagnosis: false, bookable: true }
+    case 'insufficient':
+      return { label: '信息不足', tone: 'neutral', hideDiagnosis: false, bookable: true }
+    case 'incomplete':
+      return { label: '诊断未完成', tone: 'danger', hideDiagnosis: true, bookable: true }
+    case 'reviewed':
+      return { label: '已人工复核', tone: 'ok', hideDiagnosis: false, bookable: false }
+    case 'legacy':
+      return { label: '历史结论', tone: 'neutral', hideDiagnosis: false, bookable: false }
+    default:
+      return null
+  }
 }
 
 export interface PendingQuestion {
@@ -35,6 +78,14 @@ export interface PendingQuestion {
   question: string
   options: string[]
   allow_free?: boolean
+}
+
+/** 独立安全事件（后端 role=safety 的 Message，结构化字段在 safety）。 */
+export interface SafetyEvent extends TriageResult {
+  status?: 'active' | 'clarify' | 'corrected'
+  trigger?: string
+  at?: string
+  corrects_id?: number | null
 }
 
 /** 历史回放里的工具轨迹（后端由 tool_calls + tool 结果行拼装） */
@@ -46,15 +97,24 @@ export interface HistoryToolTrace {
 
 export interface HistoryMessage {
   id: number
-  role: 'user' | 'assistant'
+  role: 'user' | 'assistant' | 'safety'
   content: string
   diag: DiagResult | null
   tools?: HistoryToolTrace[]
+  safety?: SafetyEvent | null
 }
 
 export interface SseEvent {
   event: string
   data: Record<string, unknown>
+}
+
+export async function recordSafety(id: number, content: string): Promise<void> {
+  await http.post(`/api/chat/sessions/${id}/safety`, { content })
+}
+
+export async function correctSafety(id: number): Promise<void> {
+  await http.post(`/api/chat/sessions/${id}/safety/correct`)
 }
 
 export async function listSessions(): Promise<SessionInfo[]> {

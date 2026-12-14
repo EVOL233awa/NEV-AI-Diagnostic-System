@@ -62,6 +62,7 @@ class VehicleProfile(Base):
     brand: Mapped[str] = mapped_column(String(64), default="")
     model_name: Mapped[str] = mapped_column(String(64), default="")
     model_year: Mapped[str] = mapped_column(String(16), default="")
+    trim_name: Mapped[str] = mapped_column(String(80), default="")
     power_type: Mapped[str] = mapped_column(String(16), default="")  # EV / PHEV / ...
     notes: Mapped[str] = mapped_column(Text, default="")
     # 里程（km，可选）：0–2,000,000，接口层校验
@@ -178,6 +179,7 @@ class KbDocument(Base):
     category: Mapped[str] = mapped_column(String(32), default="general")  # dtc / 三电 / general / case
     source_url: Mapped[str] = mapped_column(String(512), default="")
     source_note: Mapped[str] = mapped_column(String(512), default="")
+    applicability: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     status: Mapped[str] = mapped_column(String(16), default="ready")  # parsing / ready / failed
     chunk_count: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
@@ -294,3 +296,7 @@ class AuditLog(Base):
     detail: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     ip: Mapped[str] = mapped_column(String(64), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now, index=True)
+
+
+# 建表前注册拆分在业务模块中的模型。
+from backend.db import inspection, work_orders  # noqa: E402,F401

@@ -30,7 +30,26 @@ interface DiagPayload {
   pending_checks?: string[]
 }
 
-const rows = ref<DiagSessionRow[]>([])
+// 后端 2.3.0 起会话行/详情带 outcome；类型未在本视图所在文件外扩展，这里做局部收窄。
+type DiagRow = DiagSessionRow & { outcome?: string }
+const OUTCOME_LABEL: Record<string, string> = {
+  preliminary: '初步结论',
+  needs_visit: '待进店确认',
+  insufficient: '证据不足',
+  incomplete: '未完成',
+  reviewed: '已复核',
+  legacy: '历史结论',
+}
+
+function outcomeTone(outcome: string): ChipTone {
+  if (outcome === 'reviewed' || outcome === 'preliminary') return 'ok'
+  if (outcome === 'needs_visit') return 'warn'
+  if (outcome === 'incomplete') return 'danger'
+  // insufficient / legacy / 未知：中性，避免把弱证据包装成确定结论
+  return 'neutral'
+}
+
+const rows = ref<DiagRow[]>([])
 const total = ref(0)
 const loading = ref(false)
 const page = ref(1)
@@ -75,6 +94,7 @@ const tableRows = computed<Record<string, unknown>[]>(() =>
     stage: row.stage,
     stage_inferred: row.stage_inferred,
     severity: row.severity,
+    outcome: row.outcome ?? '',
     counts: `${row.message_count} / ${row.evidence_count}`,
     raw: row,
   })),
@@ -99,6 +119,54 @@ const detailMileage = computed(() => {
   const mileage = detail.value?.vehicle?.mileage
   return mileage != null ? `${mileage.toLocaleString()} km` : '未记录'
 })
+
+// 会话当前可用结论的 outcome（后端已剔除工具耗尽未出结论者）
+const sessionOutcome = computed<string>(() => {
+  const info = detail.value?.session as Record<string, unknown> | undefined
+  return typeof info?.outcome === 'string' ? info.outcome : ''
+})
+
+// 经后端校验的证据索引：message_id|title → 真实命中（仅含落库并映射到的证据）。
+// 模型自带的编号（如臆造 E999、纯网页）若未通过后端校验，则不在此索引里，
+// 视图据此把它们标为「无效引用/仅网页待确认」，不伪装成已知原因。
+interface EvidenceEntry {
+  keys: string[]
+  linked: boolean
+  webOnly: boolean
+}
+const evidenceIndex = computed<Map<string, EvidenceEntry>>(() => {
+  const index = new Map<string, EvidenceEntry>()
+  const data = detail.value
+  if (!data) return index
+  for (const item of data.evidence_map) {
+    const webOnly = Boolean((item as unknown as { web_only?: boolean }).web_only)
+    index.set(`${item.message_id}|${item.title}`, {
+      keys: item.evidence.map((trace) => trace.evidence_key),
+      linked: item.linked,
+      webOnly,
+    })
+  }
+  return index
+})
+
+function evidenceKeys(messageId: number, title: string | undefined): string[] {
+  return evidenceIndex.value.get(`${messageId}|${title ?? ''}`)?.keys ?? []
+}
+
+function evidenceNote(messageId: number, title: string | undefined): string {
+  const entry = evidenceIndex.value.get(`${messageId}|${title ?? ''}`)
+  if (entry?.webOnly) return '仅网页证据·待确认'
+  return '无效引用（未关联证据）'
+}
+
+function mapEvidenceNote(linked: boolean, webOnly: boolean): string {
+  if (linked) return ''
+  return webOnly ? '仅网页证据，待人工确认（不计入关联）' : '未关联有效知识库证据（不自造原因）'
+}
+
+function mapWebOnly(item: DiagDetail['evidence_map'][number]): boolean {
+  return Boolean((item as unknown as { web_only?: boolean }).web_only)
+}
 
 function stageStep(stage: string): number {
   return { intake: 1, hypothesis: 2, verification: 3, conclusion: 4 }[stage] ?? 1
@@ -294,8 +362,15 @@ onBeforeUnmount(() => {
           </div>
         </template>
         <template #cell-severity="{ row }">
-          <SeverityBadge v-if="row.severity" :severity="String(row.severity)" />
-          <span v-else class="muted">—</span>
+          <div class="sev-cell">
+            <SeverityBadge v-if="row.severity" :severity="String(row.severity)" />
+            <span v-else class="muted">—</span>
+            <StatusChip
+              v-if="row.outcome && row.outcome !== 'legacy'"
+              :label="OUTCOME_LABEL[String(row.outcome)] ?? String(row.outcome)"
+              :tone="outcomeTone(String(row.outcome))"
+            />
+          </div>
         </template>
         <template #cell-counts="{ row }">
           <span class="hmi-mono">{{ row.counts }}</span>
@@ -312,6 +387,11 @@ onBeforeUnmount(() => {
               <b>{{ detail.session.title }}</b>
               <small class="hmi-mono">会话 #{{ detail.session.id }} · {{ detail.owner.username || '—' }}</small>
             </div>
+            <StatusChip
+              v-if="sessionOutcome"
+              :label="OUTCOME_LABEL[sessionOutcome] ?? sessionOutcome"
+              :tone="outcomeTone(sessionOutcome)"
+            />
             <StatusChip
               :label="detail.session.status === 'active' ? '进行中' : '已结束'"
               :tone="detail.session.status === 'active' ? 'accent' : 'neutral'"
@@ -419,6 +499,7 @@ onBeforeUnmount(() => {
             </div>
             <div class="head-tags">
               <StatusChip v-if="detail.session.stage" :label="DIAG_STAGE_LABEL[detail.session.stage]" :tone="stageTone(detail.session.stage)" />
+              <StatusChip v-if="sessionOutcome" :label="OUTCOME_LABEL[sessionOutcome] ?? sessionOutcome" :tone="outcomeTone(sessionOutcome)" />
               <StatusChip :label="`证据 ${detail.traces.length}`" tone="info" />
               <StatusChip :label="`假设 ${detail.counts.linked_hypotheses}/${detail.counts.hypotheses}`" tone="neutral" />
             </div>
@@ -444,9 +525,12 @@ onBeforeUnmount(() => {
                     <ul v-if="asDiag(message.diag).hypotheses?.length" class="diag-list">
                       <li v-for="(h, i) in asDiag(message.diag).hypotheses" :key="i">
                         {{ h.title }}
-                        <span v-if="h.evidence_ids?.length" class="keys">
-                          <span v-for="key in h.evidence_ids" :key="key" class="key hmi-mono">{{ key }}</span>
-                        </span>
+                        <template v-if="h.evidence_ids?.length">
+                          <span v-if="evidenceKeys(message.id, h.title).length" class="keys">
+                            <span v-for="key in evidenceKeys(message.id, h.title)" :key="key" class="key hmi-mono">{{ key }}</span>
+                          </span>
+                          <span v-else class="unlinked">{{ evidenceNote(message.id, h.title) }}</span>
+                        </template>
                         <span v-else class="unlinked">未关联证据</span>
                       </li>
                     </ul>
@@ -486,7 +570,7 @@ onBeforeUnmount(() => {
                   <span v-for="trace in item.evidence" :key="trace.id" class="map-chip">
                     <b class="hmi-mono">{{ trace.evidence_key }}</b> {{ traceTitle(trace) }}
                   </span>
-                  <span v-if="!item.linked" class="muted">模型未给出证据编号（不回填猜测）</span>
+                  <span v-if="!item.linked" class="muted">{{ mapEvidenceNote(item.linked, mapWebOnly(item)) }}</span>
                 </div>
               </div>
             </el-tab-pane>
@@ -515,6 +599,14 @@ onBeforeUnmount(() => {
 
 .small {
   font-size: var(--hmi-fs-1);
+}
+
+/* 严重度 + 结论状态纵向堆叠：单一窄列内展示两个语义标签，全部复用主题令牌 */
+.sev-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
 }
 
 .session-cell {

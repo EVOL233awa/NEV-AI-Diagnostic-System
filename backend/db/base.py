@@ -7,7 +7,7 @@ from sqlalchemy import create_engine, event
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
-from backend.config import DB_PATH
+from backend.config import DB_PATH, settings
 
 engine = create_engine(
     f"sqlite:///{DB_PATH}",
@@ -16,7 +16,7 @@ engine = create_engine(
 
 # sqlite-vec 扩展：每个连接都要加载一次（向量检索路）。
 # 加载失败不致命：retrieve 层据此退化为纯关键词路（商用容错）。
-VEC_AVAILABLE = True
+VEC_AVAILABLE = settings.raw.get("demo_replay") is not True
 try:
     import sqlite_vec
 except ImportError:  # pragma: no cover
